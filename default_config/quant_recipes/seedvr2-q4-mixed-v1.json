@@ -1,6 +1,6 @@
 {
   "id": "seedvr2-q4-mixed-v1",
-  "version": 1,
+  "version": 2,
   "family": "seedvr2",
   "components": [
     "."
@@ -19,8 +19,6 @@
     "*time_in*",
     "*pos_embed*",
     "*patch_embed*",
-    "*proj_in*",
-    "*proj_out*",
     "*time_embed*",
     "*t_embed*",
     "*cap_embed*",

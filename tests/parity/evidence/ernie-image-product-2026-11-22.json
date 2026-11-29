@@ -1,0 +1,85 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-22",
+  "family": "ernie_image",
+  "backend": "metal",
+  "models": {
+    "ernie-image:bf16": {
+      "source": "modelscope/PaddlePaddle/ERNIE-Image",
+      "defaults": {"steps": 50, "guidance": 4.0, "use_pe": true}
+    },
+    "ernie-image-turbo:fp16": {
+      "source": "modelscope/PaddlePaddle/ERNIE-Image-Turbo",
+      "defaults": {"steps": 8, "guidance": 1.0, "use_pe": true}
+    }
+  },
+  "numerical_parity": {
+    "miniature_official_dit_relative_l2": 1.3762468e-7,
+    "miniature_official_mistral_text_relative_l2": 5.5301424e-8,
+    "miniature_official_mistral_logits_relative_l2": 8.368052e-8,
+    "real_text_encoder_relative_l2": 0.0028709113,
+    "real_prompt_enhancer_relative_l2": 0.015167405
+  },
+  "performance_1024_sft": {
+    "scenario": "1024x1024, 50 steps, CFG 4, PE on, negative prompt, seed 42",
+    "native_task_ids": [
+      "e45ccdc3-2da5-4f6c-ad54-b79f06767e1c",
+      "49f8dd83-79c8-4e50-a91f-2f8347225f2c",
+      "04668e09-7d44-481b-a42b-5e291c833a08"
+    ],
+    "native_cold_seconds": 401.785325625,
+    "native_warm_p50_seconds": 400.0431517085,
+    "native_warm_peak_memory_bytes": 18102488994,
+    "official_diffusers_warm_p50_seconds": 401.6841415166855,
+    "native_over_reference_warm_p50": 0.9959147259287124,
+    "reports": [
+      "out/ernie-image-e2e/performance-api.json",
+      "out/ernie-image-e2e/performance-reference.json"
+    ]
+  },
+  "api_acceptance": [
+    {"name": "reject_custom_shift", "task_id": "ed77e4f5-4d69-4389-ac1a-83fefeb68ead", "expected_task_status": "failed", "status": "passed"},
+    {"name": "reject_negative_without_cfg", "task_id": "83e132ac-26d5-45ad-acb2-2325062204e0", "expected_task_status": "failed", "status": "passed"},
+    {"name": "turbo_pe_preview", "task_id": "8d48f600-b276-4caa-9f8a-a591abcfe4c3", "task_status": "completed", "preview_bytes": 787072, "revised_prompt": true, "status": "passed"},
+    {"name": "turbo_no_pe", "task_id": "03f8a1a1-b310-4c59-b0e3-24a0bd2e5f5c", "task_status": "completed", "revised_prompt": false, "status": "passed"},
+    {"name": "cancel_sft", "task_id": "f544609f-458e-4ccb-afdf-92e8b9431848", "task_status": "cancelled", "status": "passed"},
+    {"name": "registered_lora_inference", "task_id": "ffb56d9b-b2c3-4e09-8bad-a180551e7090", "task_status": "completed", "status": "passed"}
+  ],
+  "official_resolutions": [
+    {"size": "1024x1024", "status": "passed"},
+    {"size": "848x1264", "status": "passed"},
+    {"size": "1264x848", "status": "passed"},
+    {"size": "768x1376", "status": "passed"},
+    {"size": "1376x768", "status": "passed"},
+    {"size": "896x1200", "status": "passed"},
+    {"size": "1200x896", "status": "passed"}
+  ],
+  "resolution_report": "out/ernie-image-e2e/resolutions.json",
+  "turbo_batch_two": {
+    "task_id": "c7438d58-d095-4ca4-af40-afe5af2273b5",
+    "asset_ids": ["ast_6b3df6807d5d49a5a8b0", "ast_2cb478a364384b589a09"],
+    "seconds": 4.343173027038574,
+    "status": "passed"
+  },
+  "quantization": {
+    "sft_q4_derived_and_generated": "verified previously",
+    "turbo_q4_derived_and_generated": "verified previously",
+    "current_files": "removed at user request; no q4 bundle is claimed to remain installed",
+    "metal_performance": "not_passed"
+  },
+  "verification": {
+    "engine_mlx_metal": {"passed": 447, "failed": 0, "ignored": 51},
+    "contracts": {"passed": 6, "failed": 0},
+    "lint": "passed",
+    "frontend_typecheck": "passed",
+    "frontend_build": "passed",
+    "frontend_canvas_unit": "passed",
+    "server_check_metal_mlx": "passed",
+    "training_ui": "passed: ERNIE-Image base card, recommended ernie-sft recipe, per-image 250 steps/rank 32/1024, and completed task history are visible"
+  },
+  "remaining_gates": {
+    "cuda": "pending",
+    "full_length_training": "pending; see ernie-image-lora-training-2026-11-22.json",
+    "quantized_performance": "not_evaluated"
+  }
+}

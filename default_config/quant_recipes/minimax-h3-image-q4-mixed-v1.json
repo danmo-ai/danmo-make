@@ -1,0 +1,18 @@
+{
+  "id": "minimax-h3-image-q4-mixed-v1",
+  "version": 1,
+  "family": "minimax_h3_image",
+  "components": [
+    "dit/blocks",
+    "te/layers"
+  ],
+  "keep_dense": [
+    "*norm*",
+    "*bias"
+  ],
+  "min_elements": 262144,
+  "quantize": {
+    "bits": 4,
+    "group_size": 64
+  }
+}

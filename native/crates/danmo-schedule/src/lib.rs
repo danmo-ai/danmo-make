@@ -1,7 +1,10 @@
 //! Single worker queue. Image tasks dequeue first when `queue_image_first` is set.
 
 use danmo_contracts::CancellationToken;
-use danmo_store::{AssetRow, CanvasRow, LogRow, StoreError, TaskRow, TaskStore};
+use danmo_store::{
+    AssetRow, CanvasRow, GenerationBatchRow, LogRow, NewGenerationBatch, NewGenerationBatchTask,
+    StoreError, TaskRow, TaskStore,
+};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -92,6 +95,38 @@ impl Scheduler {
     ) -> Result<(), StoreError> {
         self.lock()
             .insert_running_task(id, kind, model_id, params, priority)
+    }
+
+    pub fn submit_generation_batch(
+        &self,
+        batch: &NewGenerationBatch,
+        tasks: &[NewGenerationBatchTask],
+    ) -> Result<(), StoreError> {
+        self.lock().create_generation_batch(batch, tasks)
+    }
+
+    pub fn generation_batch(&self, id: &str) -> Result<Option<GenerationBatchRow>, StoreError> {
+        self.lock().get_generation_batch(id)
+    }
+
+    pub fn list_generation_batches(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<GenerationBatchRow>, StoreError> {
+        self.lock().list_generation_batches(limit, offset)
+    }
+
+    pub fn batch_tasks(&self, batch_id: &str) -> Result<Vec<TaskRow>, StoreError> {
+        self.lock().list_batch_tasks(batch_id)
+    }
+
+    pub fn set_asset_favorite(
+        &self,
+        id: &str,
+        favorite: bool,
+    ) -> Result<Option<AssetRow>, StoreError> {
+        self.lock().set_asset_favorite(id, favorite)
     }
 
     pub fn dequeue(&self) -> Result<Option<TaskRow>, StoreError> {

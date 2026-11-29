@@ -194,6 +194,8 @@ mod tests {
             use_empirical_mu: false,
             use_pe: None,
             adapters: Vec::new(),
+            layout_boxes: Vec::new(),
+            prompt_mode: Default::default(),
             structural_guide: None,
             metadata: serde_json::json!({}),
             preview: true,

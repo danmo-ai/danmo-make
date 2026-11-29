@@ -42,7 +42,12 @@
       @distribute="onDistribute"
       @snap-staging="onSnapStagingToSelection"
       @remove="onRemoveSelected"
+      @delete="onDeleteSelected"
       @train-lora="onTrainLoraSelected"
+      @compare="emitProductionAction('compare')"
+      @favorite="emitProductionAction('favorite')"
+      @upscale="emitProductionAction('upscale')"
+      @export="emitProductionAction('export')"
     />
 
     <CanvasToolbar
@@ -219,7 +224,9 @@ const emit = defineEmits<{
   (e: 'use-as-cover-source', payload: { path: string; previewUrl: string; quiet?: boolean }): void;
   (e: 'card-action', payload: { action: string; item: GalleryItem }): void;
   (e: 'download', item: GalleryItem): void;
+  (e: 'production-action', payload: { action: string; items: GalleryItem[] }): void;
   (e: 'delete', item: GalleryItem): void;
+  (e: 'batch-delete', items: GalleryItem[]): void;
   (e: 'toggle-grid-view'): void;
   (e: 'shelf-preview', item: GalleryItem): void;
   (e: 'node-selected', item: GalleryItem | null): void;
@@ -311,6 +318,13 @@ const multiToolbarPos = computed(() => {
 
 function galleryItem(path: string): GalleryItem | undefined {
   return props.items.find((i) => i.path === path);
+}
+
+function emitProductionAction(action: string) {
+  const items = selectedPaths.value
+    .map((path) => galleryItem(path))
+    .filter((item): item is GalleryItem => Boolean(item));
+  if (items.length) emit('production-action', { action, items });
 }
 
 function emitPrimarySelection() {
@@ -430,6 +444,25 @@ function onRemoveSelected() {
   toast.success($tt('canvas.shelfDemoted'));
   selectedPaths.value = [];
   onClearSelection();
+  store.refreshEdges(props.items);
+}
+
+function onDeleteSelected() {
+  const items = selectedPaths.value
+    .map((path) => galleryItem(path) ?? galleryStubForAssetPath(path))
+    .filter((item): item is GalleryItem => !!item?.path);
+  if (!items.length) return;
+  emit('batch-delete', items);
+}
+
+/** Clear local selection after parent hard-deletes these assets. */
+function purgeDeletedAssets(paths: string[]) {
+  const pathSet = new Set(paths.filter(Boolean));
+  if (!pathSet.size) return;
+  store.purgeAssets([...pathSet]);
+  selectedPaths.value = selectedPaths.value.filter((p) => !pathSet.has(p));
+  if (selectedPaths.value.length === 0) onClearSelection();
+  else emitPrimarySelection();
   store.refreshEdges(props.items);
 }
 
@@ -693,6 +726,9 @@ function onToolbarAction(action: string) {
       break;
     case 'download':
       emit('download', item);
+      break;
+    case 'delete-asset':
+      emit('delete', item);
       break;
     case 'save-note': {
       const text = String(item.prompt || item.title || '').trim();
@@ -1287,6 +1323,7 @@ defineExpose({
   focusNode: onFocusNode,
   closeMutexPanels,
   focusLineageAsset,
+  purgeDeletedAssets,
   hasOnCanvas: store.hasItem,
   sessionId: store.sessionId,
   syncControlOverlay,

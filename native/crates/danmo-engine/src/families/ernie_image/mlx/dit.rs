@@ -1,4 +1,4 @@
-use danmo_mlx::{Array, Closure, Dtype, Error, Result, Stream};
+use danmo_mlx::{Array, Closure, Dtype, Error, LinearWeight, Result, Stream};
 
 use super::config::ErnieConfig;
 use crate::weights::MlxWeights;
@@ -9,9 +9,15 @@ pub struct Prepared {
     sin: Array,
     mask: Array,
     image_tokens: i32,
+    grid_h: i32,
+    grid_w: i32,
 }
 
 impl Prepared {
+    pub fn image_grid(&self) -> (i32, i32) {
+        (self.grid_h, self.grid_w)
+    }
+
     pub fn new(
         config: ErnieConfig,
         batch: i32,
@@ -69,6 +75,8 @@ impl Prepared {
             sin,
             mask,
             image_tokens,
+            grid_h,
+            grid_w,
         })
     }
 }
@@ -108,6 +116,35 @@ pub fn forward(
             format!("text shape {text_shape:?} is invalid"),
         ));
     }
+    let mut hidden = input_tokens(weights, config, latent, text, prepared, stream)?;
+    let (conditioning, mods) =
+        timestep_conditioning(weights, config, timestep, latent.dtype(), stream)?;
+    for layer in 0..config.layers {
+        hidden = block(
+            weights, config, layer, &hidden, &mods, prepared, None, stream,
+        )?;
+    }
+    final_velocity(
+        weights,
+        config,
+        &hidden,
+        &conditioning,
+        prepared,
+        grid_h,
+        grid_w,
+        stream,
+    )
+}
+
+pub fn input_tokens(
+    weights: &MlxWeights,
+    config: ErnieConfig,
+    latent: &Array,
+    text: &Array,
+    prepared: &Prepared,
+    stream: &Stream,
+) -> Result<Array> {
+    let batch = latent.shape()[0];
     let kernel = weights
         .tensor("x_embedder.proj.weight")?
         .transpose_axes(&[0, 2, 3, 1], stream)?;
@@ -130,9 +167,17 @@ pub fn forward(
             .linear("text_proj.weight")?
             .apply(text, None, stream)?
     };
-    let mut hidden = Array::concatenate_axis(&[image, text], 1, stream)?;
-    let features =
-        timestep_features(timestep, config.hidden, stream)?.astype(latent.dtype(), stream)?;
+    Array::concatenate_axis(&[image, text], 1, stream)
+}
+
+pub fn timestep_conditioning(
+    weights: &MlxWeights,
+    config: ErnieConfig,
+    timestep: &Array,
+    dtype: Dtype,
+    stream: &Stream,
+) -> Result<(Array, [Array; 6])> {
+    let features = timestep_features(timestep, config.hidden, stream)?.astype(dtype, stream)?;
     let conditioning =
         linear(weights, "time_embedding.linear_1", &features, stream)?.silu(stream)?;
     let conditioning = linear(weights, "time_embedding.linear_2", &conditioning, stream)?;
@@ -143,20 +188,22 @@ pub fn forward(
         stream,
     )?;
     let mods = modulation_chunks(&modulation, config.hidden, stream)?;
-    for layer in 0..config.layers {
-        hidden = block(
-            weights,
-            config,
-            layer,
-            &hidden,
-            &conditioning,
-            &mods,
-            prepared,
-            stream,
-        )?;
-    }
+    Ok((conditioning, mods))
+}
+
+pub fn final_velocity(
+    weights: &MlxWeights,
+    config: ErnieConfig,
+    hidden: &Array,
+    conditioning: &Array,
+    prepared: &Prepared,
+    grid_h: i32,
+    grid_w: i32,
+    stream: &Stream,
+) -> Result<Array> {
+    let batch = hidden.shape()[0];
     let normed = hidden.layer_norm(config.eps, stream)?;
-    let output_mod = linear(weights, "final_norm.linear", &conditioning, stream)?;
+    let output_mod = linear(weights, "final_norm.linear", conditioning, stream)?;
     let scale = channel(&output_mod, 0, config.hidden, stream)?.expand_dims(1, stream)?;
     let shift =
         channel(&output_mod, config.hidden, config.hidden, stream)?.expand_dims(1, stream)?;
@@ -182,14 +229,16 @@ pub fn forward(
         .transpose_axes(&[0, 3, 1, 2], stream)
 }
 
-fn block(
+pub type BlockLinears = [Option<LinearWeight>; 4];
+
+pub fn block(
     weights: &MlxWeights,
     config: ErnieConfig,
     layer: i32,
     input: &Array,
-    _conditioning: &Array,
     mods: &[Array; 6],
     prepared: &Prepared,
+    linears: Option<&BlockLinears>,
     stream: &Stream,
 ) -> Result<Array> {
     let prefix = format!("layers.{layer}");
@@ -202,14 +251,19 @@ fn block(
     let normed = modulate_f32(&normed, &mods[0], &mods[1], stream)?;
     let shape = normed.shape();
     let (batch, sequence) = (shape[0], shape[1]);
-    let project = |name: &str| {
-        weights
+    let project = |name: &str, slot: usize| match linears.and_then(|linears| linears[slot].as_ref())
+    {
+        Some(linear) => linear.apply(&normed, None, stream),
+        None => weights
             .linear(&format!("{prefix}.self_attention.{name}.weight"))?
-            .apply(&normed, None, stream)
+            .apply(&normed, None, stream),
     };
-    let q = project("to_q")?.reshape(&[batch, sequence, config.heads, config.head_dim], stream)?;
-    let k = project("to_k")?.reshape(&[batch, sequence, config.heads, config.head_dim], stream)?;
-    let v = project("to_v")?.reshape(&[batch, sequence, config.heads, config.head_dim], stream)?;
+    let q =
+        project("to_q", 0)?.reshape(&[batch, sequence, config.heads, config.head_dim], stream)?;
+    let k =
+        project("to_k", 1)?.reshape(&[batch, sequence, config.heads, config.head_dim], stream)?;
+    let v =
+        project("to_v", 2)?.reshape(&[batch, sequence, config.heads, config.head_dim], stream)?;
     let q = rms_norm(
         &q,
         weights.tensor(&format!("{prefix}.self_attention.norm_q.weight"))?,
@@ -239,9 +293,12 @@ fn block(
     )?
     .transpose_axes(&[0, 2, 1, 3], stream)?
     .reshape(&[batch, sequence, config.hidden], stream)?;
-    let attended = weights
-        .linear(&format!("{prefix}.self_attention.to_out.0.weight"))?
-        .apply(&attended, None, stream)?;
+    let attended = match linears.and_then(|linears| linears[3].as_ref()) {
+        Some(linear) => linear.apply(&attended, None, stream)?,
+        None => weights
+            .linear(&format!("{prefix}.self_attention.to_out.0.weight"))?
+            .apply(&attended, None, stream)?,
+    };
     let hidden = gated_residual(input, &attended, &mods[2], stream)?;
     let normed = rms_norm(
         &hidden,

@@ -196,6 +196,9 @@
           <DqDropdownItem divided command="download">
             {{ $t('gallery.download') }}
           </DqDropdownItem>
+          <DqDropdownItem divided command="delete-asset">
+            <span class="canvas-item-toolbar__danger">{{ $t('canvas.deleteAsset') }}</span>
+          </DqDropdownItem>
         </DqDropdownMenu>
       </template>
     </DqDropdown>
@@ -332,5 +335,9 @@ const toolbarStyle = computed(() => {
   color: var(--dq-label-secondary);
   white-space: normal;
   line-height: 1.35;
+}
+
+.canvas-item-toolbar__danger {
+  color: var(--dq-danger);
 }
 </style>

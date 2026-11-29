@@ -48,7 +48,7 @@ pub fn run(
         exec.phase("infer")?;
         let latents = session.infer(exec)?;
         exec.phase("decode")?;
-        let decoded = session.decode(ctx, &latents)?;
+        let decoded = session.decode(ctx, &latents, exec)?;
         output.graph_computes += decoded.graph_computes;
         output.latent_len = latents.len();
         let mut metadata = json!({
@@ -201,6 +201,8 @@ mod tests {
             use_empirical_mu: false,
             use_pe: None,
             adapters: Vec::new(),
+            layout_boxes: Vec::new(),
+            prompt_mode: Default::default(),
             structural_guide: None,
             metadata: json!({}),
             preview: true,

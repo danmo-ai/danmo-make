@@ -81,6 +81,8 @@
         hide-composer-entry
         @card-action="onCardAction"
         @download="downloadAudioItem"
+        @delete="onDeleteAsset"
+        @batch-delete="onBatchDeleteAssets"
         @toggle-grid-view="() => onBackToStripList(onViewModeChange)"
         @node-selected="onCanvasNodeSelected"
         @session-ready="onCanvasSessionReady"
@@ -165,6 +167,7 @@
     media="audio"
     :transfer-targets="previewTransferTargets"
     @transfer="onPreviewTransfer"
+    @delete="onDeleteAsset"
   />
 
   <DqDialog
@@ -1904,6 +1907,7 @@ const {
   toggleSelectionMode,
   selectAllLoaded,
   deleteItem,
+  deleteItems,
   batchDeleteSelected,
   clearSelection,
 } = useStudioGallery('audio');
@@ -1932,6 +1936,7 @@ const {
   onStripDelete,
   markPreviewSource,
   clearPreviewOverride,
+  onAssetsDeleted,
   onPreviewTransfer,
 } = useCanvasStripIa({
   media: 'audio',
@@ -1944,6 +1949,45 @@ const {
   openCreateComposer: () => openGenerationComposer(),
   reloadGallery: () => loadGallery(true),
 });
+
+async function afterAssetsDeleted(paths: string[]) {
+  infiniteCanvasRef.value?.purgeDeletedAssets?.(paths);
+  await onAssetsDeleted(paths);
+  if (audioPreviewVisible.value && !previewItems.value.length) {
+    audioPreviewVisible.value = false;
+  } else if (audioPreviewVisible.value && previewItems.value.length) {
+    selectedAudioIndex.value = Math.min(
+      selectedAudioIndex.value,
+      previewItems.value.length - 1,
+    );
+  }
+}
+
+/** Close preview before confirm so sibling modals don't fight over stacking / aria-hidden. */
+async function runDeleteWithPreviewYield(paths: string[], run: () => Promise<boolean>) {
+  const wasOpen = audioPreviewVisible.value;
+  if (wasOpen) {
+    audioPreviewVisible.value = false;
+    await nextTick();
+  }
+  const ok = await run();
+  if (!ok) {
+    if (wasOpen) audioPreviewVisible.value = true;
+    return;
+  }
+  await afterAssetsDeleted(paths);
+}
+
+async function onDeleteAsset(item: GalleryItem) {
+  await runDeleteWithPreviewYield([item.path], () => deleteItem(item));
+}
+
+async function onBatchDeleteAssets(items: GalleryItem[]) {
+  await runDeleteWithPreviewYield(
+    items.map((it) => it.path),
+    () => deleteItems(items),
+  );
+}
 
 watch(audioPreviewVisible, (open) => {
   if (!open) clearPreviewOverride();
@@ -2013,7 +2057,7 @@ function onCardAction({ action, item }: { action: string; item: any }) {
   } else if (action === 'add-to-canvas') {
     void addGalleryItemToCanvas(item, { fit: true });
   } else if (action === 'delete') {
-    deleteItem(item);
+    void onDeleteAsset(item);
   } else if (action === 'download') {
     downloadAudioItem(item);
   } else if (action === 'lineage') {

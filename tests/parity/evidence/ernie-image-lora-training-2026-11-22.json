@@ -1,0 +1,131 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-22",
+  "family": "ernie_image",
+  "base_model": "ernie-image:bf16",
+  "backend": "metal",
+  "scope": "DiffSynth-aligned native Rust MLX LoRA training, short-run acceptance; not a full-recipe or quality gate",
+  "official_recipe": {
+    "url": "https://github.com/modelscope/DiffSynth-Studio/blob/main/examples/ernie_image/model_training/lora/ERNIE-Image.sh",
+    "preset": "ernie-sft",
+    "rank": 32,
+    "learning_rate": 0.0001,
+    "target_modules": ["to_q", "to_k", "to_v", "to_out.0"],
+    "dataset_repeat": 50,
+    "epochs": 5,
+    "iterations_per_source_image": 250,
+    "resolution": [1024, 1024],
+    "gradient_checkpointing": true,
+    "prompt_enhancement_during_training": false
+  },
+  "implementation": {
+    "runtime": "Rust MLX only; no Python trainer",
+    "dit_blocks": 36,
+    "target_module_count": 144,
+    "trainable_factor_count": 288,
+    "vae_order": "64ch conv_out -> quant_conv -> 32ch mean -> 2x2 patchify -> 128ch BN",
+    "vae_encoder_resnets_per_block": 2,
+    "vae_decoder_resnets_per_block": 3,
+    "text": "Mistral penultimate hidden layer; positive captions only by default; PE disabled",
+    "checkpoint_contents": ["LoRA A/B/alpha", "AdamW first/second moments", "step/preset/dataset/seed/rank/image-count state"],
+    "safetensors_io": "CPU stream, then explicit compute-stream use; no Load::eval_gpu",
+    "dense_gate": "submit rejects derived/quantized tiers and runner rejects packed components"
+  },
+  "fresh_run": {
+    "task_id": "tsk_0597943e-76a6-41ef-b6e9-f55dfb716d1e",
+    "dataset_id": "ds_18ea63ae666e",
+    "image_count": 3,
+    "seed": 42,
+    "dev_overrides": {
+      "iterations": 6,
+      "checkpoint_every": 3,
+      "progress_every": 100,
+      "preview_steps": 2
+    },
+    "status": "completed",
+    "wall_seconds": 95,
+    "loss_history": [
+      {"step": 1, "loss": 0.11718138307332993, "sigma": 0.930148184299469},
+      {"step": 2, "loss": 0.09987353533506392, "sigma": 0.9548680186271667},
+      {"step": 3, "loss": 0.29993578791618347, "sigma": 0.7841845154762268},
+      {"step": 4, "loss": 0.4247777462005615, "sigma": 0.6790971755981445},
+      {"step": 5, "loss": 0.1388041526079178, "sigma": 0.9264571666717528},
+      {"step": 6, "loss": 0.09061534702777864, "sigma": 0.9599551558494568}
+    ],
+    "gradient_check": "all 288 LoRA A/B factors finite and nonzero by step 2; frozen base is not a gradient input",
+    "peak_mlx_gib": 40.8,
+    "final_adapter_sha256": "fb9bbc5ef15ec6e1ec4479cd2122171b6c46f7205d50893f3cc7fc7c8bca5743",
+    "preview_png_sha256": "a6d3d609e1f071c518ebd42737602e7fa7db71f20268055adb0d4ff35e13563d",
+    "adapter_bytes": 151044164,
+    "optimizer_bytes": 302054400,
+    "logs": "out/ernie-image-e2e/training-fresh-logs.json"
+  },
+  "resume_run": {
+    "task_id": "tsk_026f27f5-3c0d-499a-a2aa-a7af16331c4a",
+    "source_task_id": "tsk_0597943e-76a6-41ef-b6e9-f55dfb716d1e",
+    "source_checkpoint": "checkpoint-3.safetensors",
+    "executed_steps": [4, 5, 6],
+    "status": "completed",
+    "wall_seconds": 54,
+    "loss_history": [
+      {"step": 4, "loss": 0.4247777462005615, "sigma": 0.6790971755981445},
+      {"step": 5, "loss": 0.1388041526079178, "sigma": 0.9264571666717528},
+      {"step": 6, "loss": 0.09061534702777864, "sigma": 0.9599551558494568}
+    ],
+    "losses_exactly_match_fresh_run": true,
+    "final_adapter_sha256": "fb9bbc5ef15ec6e1ec4479cd2122171b6c46f7205d50893f3cc7fc7c8bca5743",
+    "adapter_exactly_matches_fresh_run": true,
+    "preview_png_sha256": "a6d3d609e1f071c518ebd42737602e7fa7db71f20268055adb0d4ff35e13563d",
+    "preview_exactly_matches_fresh_run": true,
+    "peak_mlx_gib": 25.1,
+    "effective_task_preset": {"iterations": 6, "checkpoint_every": 3, "progress_every": 100},
+    "logs": "out/ernie-image-e2e/training-resume-logs.json"
+  },
+  "independent_inference": {
+    "method": "danmo-generate, same installed dense bundle and seed, two diagnostic denoise steps, no PE",
+    "baseline_task_id": "cli-1795357743370",
+    "lora_task_id": "cli-1795357760435",
+    "baseline": "out/ernie-image-e2e/trained-baseline.png",
+    "lora": "out/ernie-image-e2e/trained-lora.png",
+    "different_channel_values": 2081982,
+    "max_abs": 18.0,
+    "mse": 0.981822669506073,
+    "status": "passed",
+    "quality_gate": "not evaluated; two-step images and six training steps are only wiring evidence"
+  },
+  "negative_gates": {
+    "turbo_training": {
+      "http_status": 400,
+      "detail": "unknown training preset ernie-sft for ernie-image-turbo; Turbo is inference-only",
+      "evidence": "out/ernie-image-e2e/turbo-training-reject.json"
+    },
+    "quantized_training": {
+      "http_status": 400,
+      "detail": "LoRA training needs a dense bundle (bf16/fp16/fp32); q4-mixed is quantized",
+      "evidence": "out/ernie-image-e2e/q4-training-reject.json"
+    }
+  },
+  "automated_tests": {
+    "engine_mlx_metal": {"passed": 447, "failed": 0, "ignored": 51},
+    "contracts": {"passed": 6, "failed": 0},
+    "cpu_and_metal": [
+      "every selected LoRA factor has a finite nonzero gradient",
+      "frozen DiT output is unchanged",
+      "3-step checkpoint to 6-step resume matches uninterrupted losses and parameters",
+      "exported adapter changes native inference output"
+    ],
+    "logs": [
+      "out/ernie-image-e2e/engine-full-final.log",
+      "out/ernie-image-e2e/train-resume-unit.log"
+    ]
+  },
+  "gates": {
+    "short_training_e2e": "passed",
+    "per_tensor_gradients": "passed",
+    "checkpoint_resume_e2e": "passed",
+    "trained_adapter_inference": "passed",
+    "full_recipe_run": "pending: 250 steps per source image",
+    "training_quality": "not_evaluated",
+    "cuda": "pending"
+  }
+}

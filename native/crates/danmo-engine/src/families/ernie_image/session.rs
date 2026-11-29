@@ -17,11 +17,6 @@ impl DitImageFamily for ErnieImageFamily {
         loras: Vec<LoraFile>,
         _resolver: &dyn ResolvePort,
     ) -> Result<Box<dyn DitImageSession>, EngineError> {
-        if !loras.is_empty() {
-            return Err(EngineError::bad_request(
-                "ERNIE-Image LoRA inference is not built",
-            ));
-        }
         if request.structural_guide.is_some() {
             return Err(EngineError::bad_request(
                 "ERNIE-Image structural guides are not built",
@@ -29,7 +24,7 @@ impl DitImageFamily for ErnieImageFamily {
         }
         #[cfg(feature = "mlx")]
         return Ok(Box::new(super::mlx::session::MlxSession::prepare(
-            run, request,
+            run, request, loras,
         )?));
         #[cfg(not(feature = "mlx"))]
         {

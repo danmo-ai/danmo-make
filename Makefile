@@ -1,5 +1,5 @@
 .PHONY: help clean dev start stop dev-desktop test lint \
-	frontend-install frontend-dev frontend-build frontend-typecheck frontend-canvas-unit \
+	frontend-install frontend-dev frontend-build frontend-typecheck frontend-canvas-unit frontend-production-unit \
 	pack-prereqs pack-mlx-sidecar pack-windows-sidecar \
 	pack-macos-desktop pack-linux-desktop pack-linux-server set-release-secrets
 
@@ -14,7 +14,7 @@ help:
 	@echo "  stop                   Stop dev processes"
 	@echo "  test                   cargo test (native/)"
 	@echo "  lint                   cargo fmt --check"
-	@echo "  frontend-install | frontend-dev | frontend-build | frontend-typecheck | frontend-canvas-unit"
+	@echo "  frontend-install | frontend-dev | frontend-build | frontend-typecheck | frontend-canvas-unit | frontend-production-unit"
 	@echo "  pack-mlx-sidecar       release danqing-api (mlx-metal / mlx-cuda)"
 	@echo "  pack-windows-sidecar   same binary; Vulkan, CUDA when the toolkit is present"
 	@echo "  pack-macos-desktop     macOS arm64 .app/.dmg"
@@ -58,6 +58,9 @@ frontend-typecheck: frontend-install
 
 frontend-canvas-unit: frontend-install
 	cd $(FRONTEND_DIR) && npm run canvas-unit
+
+frontend-production-unit: frontend-install
+	cd $(FRONTEND_DIR) && npm run production-unit
 
 pack-prereqs:
 	@command -v npm >/dev/null 2>&1 || (printf '%s\n' 'npm not found. Install Node.js: https://nodejs.org/' >&2; exit 1)

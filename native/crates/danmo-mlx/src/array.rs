@@ -189,6 +189,18 @@ impl Array {
         check(unsafe { sys::mlx_eval(values.raw) }, "mlx_eval")
     }
 
+    pub fn async_eval_all(arrays: &[&Array]) -> Result<()> {
+        initialize();
+        let values = VectorArray::from_arrays(
+            &arrays
+                .iter()
+                .map(|array| (*array).clone())
+                .collect::<Vec<_>>(),
+        )?;
+        clear_error();
+        check(unsafe { sys::mlx_async_eval(values.raw) }, "mlx_async_eval")
+    }
+
     pub fn astype(&self, dtype: Dtype, stream: &Stream) -> Result<Self> {
         let mut output = Self::empty()?;
         clear_error();
@@ -467,6 +479,25 @@ impl Array {
                 )
             },
             "mlx_mean_axes",
+        )?;
+        Ok(output)
+    }
+
+    pub fn sum_axes(&self, axes: &[i32], keepdims: bool, stream: &Stream) -> Result<Self> {
+        let mut output = Self::empty()?;
+        clear_error();
+        check(
+            unsafe {
+                sys::mlx_sum_axes(
+                    &mut output.raw,
+                    self.raw,
+                    axes.as_ptr(),
+                    axes.len(),
+                    keepdims,
+                    stream.raw,
+                )
+            },
+            "mlx_sum_axes",
         )?;
         Ok(output)
     }

@@ -109,6 +109,7 @@ const navGroups = computed<NavGroup[]>(() => [
       { id: 'video_create', icon: VideoCamera, label: t('nav.video_create') },
       { id: 'avatar_create', icon: 'UserRound', label: t('nav.avatar_create') },
       { id: 'audio_create', icon: Microphone, label: t('nav.audio_create') },
+      { id: 'llm_create', icon: 'Bot', label: t('nav.llm_create') },
       { id: 'lora_train', icon: MagicStick, label: t('nav.lora_train') },
     ],
   },

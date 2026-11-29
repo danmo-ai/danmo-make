@@ -1,6 +1,8 @@
 mod adapter;
 #[cfg(test)]
 mod architecture;
+#[cfg(feature = "mlx")]
+mod assistant;
 mod common;
 mod contract;
 #[cfg(feature = "mlx")]
@@ -16,6 +18,14 @@ mod session;
 pub mod train;
 mod weights;
 
+#[cfg(feature = "mlx")]
+pub use assistant::{
+    AssistantCacheStatus, AssistantCompletion, AssistantContent, AssistantDelta, AssistantFinish,
+    AssistantImage, AssistantMessage, AssistantRequest, AssistantRole, AssistantWorker,
+    ReasoningEffort,
+};
+#[cfg(feature = "mlx")]
+pub use common::qwen35;
 #[cfg(feature = "mlx")]
 pub use derive::{derived_layout, find_recipe, run_derive, write_derived_manifest};
 #[cfg(feature = "mlx")]
@@ -50,6 +60,8 @@ pub use weights::{
     lora_base_name, write_f32_gguf, GgufWeights, WeightError,
 };
 #[cfg(feature = "mlx")]
+pub use weights::{load_mlx_directory, MlxWeights, WeightDtype};
+#[cfg(feature = "mlx")]
 pub use weights::{load_recipe, verify_quantized_bundle, QuantRecipe, QuantizeReport};
 
 #[cfg(test)]
@@ -75,6 +87,8 @@ mod tests {
             use_empirical_mu: false,
             use_pe: None,
             adapters: Vec::new(),
+            layout_boxes: Vec::new(),
+            prompt_mode: Default::default(),
             structural_guide: None,
             metadata: serde_json::json!({}),
             preview: true,
@@ -262,7 +276,7 @@ mod tests {
         assert!(err.to_string().contains("directory is missing"), "{err}");
         assert!(spec("minimax_h3").unwrap().shape == Shape::GenerationFacade);
         assert!(spec("wan").unwrap().shape == Shape::GenerationFacade);
-        assert_eq!(all_specs().len(), 15);
+        assert_eq!(all_specs().len(), 18);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -1129,6 +1129,33 @@ function createCanvasStore(media: CanvasMedia) {
     }
   }
 
+  /** Permanently drop assets from the live session (board + shelf + overlays). */
+  function purgeAssets(paths: string[]) {
+    const pathSet = new Set(paths.filter(Boolean));
+    if (!pathSet.size) return;
+    let changed = false;
+    for (const path of pathSet) {
+      if (path in items) {
+        delete items[path];
+        changed = true;
+      }
+      if (activeAssetPath.value === path) {
+        activeAssetPath.value = '';
+        changed = true;
+      }
+    }
+    const shelfBefore = shelf.value.length;
+    removeFromShelf([...pathSet]);
+    if (shelf.value.length !== shelfBefore) changed = true;
+    for (const kind of CANVAS_OVERLAY_KINDS) {
+      if (overlays[kind]?.path && pathSet.has(overlays[kind]!.path)) {
+        overlays[kind] = null;
+        changed = true;
+      }
+    }
+    if (changed) schedulePersist();
+  }
+
   function addPathsFromGallery(
     paths: string[],
     galleryItems: GalleryItem[],
@@ -1261,6 +1288,7 @@ function createCanvasStore(media: CanvasMedia) {
     removeFromShelf,
     promoteToBoard,
     demoteToShelf,
+    purgeAssets,
     membershipCount,
     previewAssetIds,
     persist,

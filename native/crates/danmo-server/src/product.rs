@@ -224,6 +224,11 @@ pub fn routes() -> Router<AppState> {
         .route("/api/assistant/run", post(assistant_run))
         .route("/v1/llm/model", get(llm_model_info))
         .route("/v1/vision/model", get(vision_model_info))
+        .route("/v1/models", get(openai_models))
+        .route(
+            "/v1/chat/completions",
+            post(openai_chat_completions).layer(DefaultBodyLimit::max(MAX_UPLOAD_BODY_BYTES)),
+        )
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -279,6 +284,8 @@ pub fn task_json(row: &TaskRow, queue_position: Option<i64>) -> Value {
         "started_at": row.started_at,
         "completed_at": row.completed_at,
         "queue_position": queue_position,
+        "batch_id": row.batch_id,
+        "batch_index": row.batch_index,
     })
 }
 
@@ -2085,6 +2092,13 @@ async fn patch_asset(
     Path(id): Path<String>,
     Json(body): Json<Value>,
 ) -> Result<Json<Value>, ApiError> {
+    if let Some(favorite) = body.get("favorite").and_then(Value::as_bool) {
+        state
+            .scheduler
+            .set_asset_favorite(&id, favorite)
+            .map_err(|error| fail(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+            .ok_or_else(|| fail(StatusCode::NOT_FOUND, "asset not found"))?;
+    }
     let row = state
         .scheduler
         .get_asset(&id)
@@ -2902,7 +2916,6 @@ fn default_settings() -> Value {
         "auto_save_prompts": true,
         "output_format": "png",
         "default_model_llm": "",
-        "default_model_vlm": "",
         "default_model_llm_think": false,
         "mlx_memory_limit": 0,
         "model_cache_ttl_minutes": 30,
@@ -2916,6 +2929,7 @@ fn default_settings() -> Value {
         "queue_image_first": true,
         "civitai_token": "",
         "huggingface_token": "",
+        "modelscope_token": "",
         "nsfw_enabled": false,
         "http_api_key_configured": false,
         "http_api_key_hint": "",
@@ -2951,6 +2965,9 @@ fn current_settings(state: &AppState) -> Value {
                 defaults.insert(key, value);
             }
         }
+    }
+    if let Value::Object(values) = &mut settings {
+        values.remove("default_model_vlm");
     }
     settings
 }
@@ -3164,14 +3181,13 @@ fn disk_row(path: &FsPath, total: u64, free: u64) -> Value {
     })
 }
 
-async fn cache_status() -> Json<Value> {
+async fn cache_status(State(state): State<AppState>) -> Json<Value> {
     #[cfg(feature = "mlx")]
     {
         let result = danmo_engine::runtime::mlx_executor().and_then(|executor| {
             executor.execute("system cache status", |_, _, cache, _| {
                 Ok(json!({
                     "models": [],
-                    "llm": null,
                     "entries": cache.len(),
                     "used_bytes": cache.used_bytes(),
                     "budget_bytes": cache.budget_bytes(),
@@ -3179,17 +3195,31 @@ async fn cache_status() -> Json<Value> {
             })
         });
         match result {
-            Ok(value) => Json(value),
+            Ok(mut value) => {
+                match state.llm.worker.cache_status() {
+                    Ok(status) => {
+                        value["llm"] = json!({
+                            "model": status.model,
+                            "entries": status.entries,
+                            "used_bytes": status.used_bytes,
+                            "budget_bytes": status.budget_bytes,
+                        });
+                    }
+                    Err(error) => value["llm"] = json!({ "error": error.to_string() }),
+                }
+                Json(value)
+            }
             Err(error) => Json(json!({ "error": error.to_string() })),
         }
     }
     #[cfg(not(feature = "mlx"))]
     {
+        let _ = state;
         Json(json!({ "models": [], "llm": null }))
     }
 }
 
-async fn unload_model_cache() -> Result<Json<Value>, ApiError> {
+async fn unload_model_cache(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     #[cfg(feature = "mlx")]
     {
         danmo_engine::runtime::mlx_executor()
@@ -3198,6 +3228,11 @@ async fn unload_model_cache() -> Result<Json<Value>, ApiError> {
                 cache.clear();
                 Ok(())
             })
+            .map_err(|error| fail(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+        state
+            .llm
+            .worker
+            .unload()
             .map_err(|error| fail(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
         Ok(Json(json!({ "ok": true })))
     }
@@ -3522,7 +3557,7 @@ async fn import_lora_dataset_assets(
 
 fn training_presets_for_model(mid: &str) -> serde_json::Map<String, Value> {
     let mut out = serde_json::Map::new();
-    for preset in ["turbo-sft", "turbo-diff", "base-face"] {
+    for preset in ["turbo-sft", "turbo-diff", "base-face", "ernie-sft"] {
         if let Ok(resolved) = danmo_contracts::resolve_lora_train_preset(preset, mid) {
             out.insert(resolved.id.clone(), json!(resolved));
         }
@@ -3638,15 +3673,16 @@ async fn training_requirements(
         "can_submit": can_submit,
         "backend": if ready { "mlx" } else { "none" },
         "detail": if ready {
-            "Rust MLX LoRA trainer is available for Z-Image / Z-Image-Turbo (probe-latent path until VAE encode lands)"
+            "Rust MLX LoRA trainer is available for Z-Image / Z-Image-Turbo and ERNIE-Image SFT"
         } else {
             "LoRA training requires an MLX-enabled build (--features mlx-metal or mlx-cuda)"
         },
         "blockers": blockers,
-        "trainable_models": ["z-image-turbo", "z-image"],
+        "trainable_models": ["z-image-turbo", "z-image", "ernie-image"],
         "default_preset": {
             "z-image-turbo": "turbo-sft",
             "z-image": "base-face",
+            "ernie-image": "ernie-sft",
         },
         "base_model": mid,
     }))
@@ -3748,6 +3784,7 @@ async fn submit_training(
             .map_err(|e| fail(StatusCode::BAD_REQUEST, e.to_string()))?;
     let preset = danmo_contracts::resolve_lora_train_preset(&request.preset, &request.base_model)
         .and_then(|p| danmo_contracts::merge_lora_train_request(&request, p))
+        .and_then(|p| danmo_contracts::effective_lora_train_preset(&request, p, pairs.len()))
         .map_err(|e| fail(StatusCode::BAD_REQUEST, e))?;
     if preset.id == "turbo-sft" {
         // DistillPatch must be installed for matching inference; fail loud if absent.
@@ -4272,7 +4309,12 @@ fn resolve_training_bundle(state: &AppState, base_model: &str) -> Result<PathBuf
                 format!("unknown base model {bare:?}"),
             )
         })?;
-    let quantized = |key: &str| key.starts_with("mlx-q") || key.starts_with("int");
+    let quantized = |key: &str, spec: &Value| {
+        key.starts_with("mlx-q")
+            || key.starts_with("int")
+            || spec.get("kind").and_then(Value::as_str) == Some("derived")
+            || spec.get("quantization").is_some()
+    };
     let installed = |spec: &Value| {
         spec.get("local_path")
             .and_then(Value::as_str)
@@ -4299,7 +4341,7 @@ fn resolve_training_bundle(state: &AppState, base_model: &str) -> Result<PathBuf
                 format!("{base_model:?} is not installed"),
             ));
         }
-        if quantized(version) {
+        if quantized(version, spec) {
             return Err(fail(
                 StatusCode::BAD_REQUEST,
                 format!(
@@ -4316,7 +4358,7 @@ fn resolve_training_bundle(state: &AppState, base_model: &str) -> Result<PathBuf
     }
     if let Some((version, _)) = versions
         .iter()
-        .find(|(key, spec)| !quantized(key) && installed(spec))
+        .find(|(key, spec)| !quantized(key, spec) && installed(spec))
     {
         return resolve(version);
     }
@@ -4610,9 +4652,17 @@ fn assistant_model_id(settings: &Value, catalog: &Catalog) -> String {
 
 fn map_llm_error(err: crate::llm::LlmError) -> ApiError {
     match err {
+        crate::llm::LlmError::InvalidRequest(detail) => fail(StatusCode::BAD_REQUEST, detail),
         crate::llm::LlmError::Unavailable(detail) => fail(StatusCode::SERVICE_UNAVAILABLE, detail),
         crate::llm::LlmError::Upstream(detail) => fail(StatusCode::BAD_GATEWAY, detail),
     }
+}
+
+fn provider_model_ready(state: &AppState, settings: &Value, model: &str) -> bool {
+    if crate::llm::provider_id(settings) == "openai_compatible" {
+        return crate::llm::block_reason(settings, &state.llm).is_none();
+    }
+    state.llm.bundle(model).is_ok()
 }
 
 async fn llm_model_info(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
@@ -4628,7 +4678,7 @@ async fn llm_model_info(State(state): State<AppState>) -> Result<Json<Value>, Ap
     Ok(Json(json!({
         "model_id": id,
         "name": id,
-        "available": crate::llm::block_reason(&settings).is_none(),
+        "available": provider_model_ready(&state, &settings, &id),
         "provider": crate::llm::provider_id(&settings),
         "unload_each_request": settings
             .get("llm_unload_each_request")
@@ -4650,9 +4700,386 @@ async fn vision_model_info(State(state): State<AppState>) -> Result<Json<Value>,
     Ok(Json(json!({
         "model_id": id,
         "name": id,
-        "available": crate::llm::block_reason(&settings).is_none(),
+        "available": provider_model_ready(&state, &settings, &id),
         "provider": crate::llm::provider_id(&settings),
     })))
+}
+
+async fn openai_models(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let settings = current_settings(&state);
+    let provider = crate::llm::provider_id(&settings);
+    let mut data = Vec::new();
+    if provider == "openai_compatible" {
+        let id = crate::llm::resolve_model(&settings, "");
+        if !id.is_empty() {
+            data.push(json!({
+                "id": id,
+                "object": "model",
+                "created": 0,
+                "owned_by": "openai_compatible",
+            }));
+        }
+    } else {
+        let catalog = open_catalog(&state)?;
+        let mut models: Vec<(String, String)> = Vec::new();
+        if let Some(rows) = catalog.root().get("models").and_then(Value::as_object) {
+            for (model, entry) in rows {
+                let chat = entry
+                    .get("actions")
+                    .and_then(Value::as_object)
+                    .is_some_and(|actions| {
+                        actions.contains_key("chat") || actions.contains_key("describe")
+                    });
+                if !chat {
+                    continue;
+                }
+                if let Some(versions) = entry
+                    .pointer("/distribution/versions")
+                    .and_then(Value::as_object)
+                {
+                    for (version, spec) in versions {
+                        let installed =
+                            spec.get("local_path")
+                                .and_then(Value::as_str)
+                                .is_some_and(|path| {
+                                    download::version_ready(&download::resolve_model_path(
+                                        &state.workspace,
+                                        path,
+                                    ))
+                                });
+                        if installed {
+                            models.push((format!("{model}:{version}"), model.clone()));
+                        }
+                    }
+                }
+            }
+        }
+        models.sort_by(|left, right| left.0.cmp(&right.0));
+        data.extend(models.into_iter().map(|(id, _)| {
+            json!({
+                "id": id,
+                "object": "model",
+                "created": 0,
+                "owned_by": "danmo",
+            })
+        }));
+    }
+    Ok(Json(json!({ "object": "list", "data": data })))
+}
+
+async fn openai_chat_completions(State(state): State<AppState>, body: Bytes) -> Response {
+    let request: Value = match serde_json::from_slice(&body) {
+        Ok(value) => value,
+        Err(error) => {
+            return openai_error(
+                StatusCode::BAD_REQUEST,
+                format!("invalid JSON: {error}"),
+                "invalid_request_error",
+            )
+        }
+    };
+    if request.get("tools").is_some()
+        || request.get("tool_choice").is_some()
+        || request.get("response_format").is_some()
+    {
+        return openai_error(
+            StatusCode::BAD_REQUEST,
+            "tools, tool_choice, and response_format are not implemented",
+            "invalid_request_error",
+        );
+    }
+    let settings = current_settings(&state);
+    let catalog = match open_catalog(&state) {
+        Ok(catalog) => catalog,
+        Err(error) => return error.into_response(),
+    };
+    let requested = request
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let catalog_id = if requested.is_empty() {
+        assistant_model_id(&settings, &catalog)
+    } else {
+        requested.to_string()
+    };
+    let model = crate::llm::resolve_model(&settings, &catalog_id);
+    let stream = request
+        .get("stream")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let include_usage = request
+        .pointer("/stream_options/include_usage")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let messages = match request.get("messages") {
+        Some(messages) => messages.clone(),
+        None => {
+            return openai_error(
+                StatusCode::BAD_REQUEST,
+                "messages is required",
+                "invalid_request_error",
+            )
+        }
+    };
+    let chat = crate::llm::ChatRequest {
+        model: model.clone(),
+        messages,
+        temperature: request
+            .get("temperature")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.7),
+        top_p: request.get("top_p").and_then(Value::as_f64).unwrap_or(1.0),
+        max_tokens: request.get("max_tokens").and_then(Value::as_u64),
+        top_k: request.get("top_k").and_then(Value::as_i64).unwrap_or(0) as i32,
+        seed: request.get("seed").and_then(Value::as_u64).unwrap_or(0),
+        presence_penalty: request
+            .get("presence_penalty")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0),
+        reasoning_effort: request
+            .get("reasoning_effort")
+            .and_then(Value::as_str)
+            .unwrap_or("medium")
+            .to_string(),
+        cancellation: Some(danmo_engine::CancellationToken::default()),
+    };
+    if let Err(error) = chat.effort() {
+        return openai_error(
+            StatusCode::BAD_REQUEST,
+            error.detail(),
+            "invalid_request_error",
+        );
+    }
+    if let Err(error) = validate_openai_request(&chat) {
+        return openai_error(StatusCode::BAD_REQUEST, error, "invalid_request_error");
+    }
+    let provider = crate::llm::from_settings(&settings, &state.llm);
+    if let Some(reason) = provider.block_reason() {
+        return openai_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            reason,
+            "service_unavailable",
+        );
+    }
+    if !stream {
+        let response = tokio::task::spawn_blocking(move || provider.complete(&chat)).await;
+        return match response {
+            Ok(Ok(value)) => Json(value).into_response(),
+            Ok(Err(error)) => openai_llm_error(error),
+            Err(error) => {
+                openai_error(StatusCode::BAD_GATEWAY, error.to_string(), "upstream_error")
+            }
+        };
+    }
+
+    let id = crate::llm::completion_id();
+    let created = crate::llm::unix_timestamp();
+    let (sender, receiver) = tokio::sync::mpsc::channel(64);
+    let initial = openai_chunk(
+        &id,
+        created,
+        &model,
+        json!({"role": "assistant", "content": ""}),
+        None,
+        None,
+    );
+    let _ = sender.send(Ok(openai_sse(initial))).await;
+    let cancellation = chat.cancellation.clone().expect("request cancellation");
+    let stream_cancellation = cancellation.clone();
+    let delta_id = id.clone();
+    let delta_model = model.clone();
+    tokio::task::spawn_blocking(move || {
+        let delta_sender = sender.clone();
+        let delta_cancellation = stream_cancellation.clone();
+        let result = provider.complete_stream(
+            &chat,
+            Box::new(move |delta| {
+                let delta = match delta {
+                    crate::llm::LlmStreamDelta::Reasoning(text) => {
+                        json!({"reasoning_content": text})
+                    }
+                    crate::llm::LlmStreamDelta::Content(text) => json!({"content": text}),
+                };
+                let chunk = openai_chunk(&delta_id, created, &delta_model, delta, None, None);
+                if delta_sender.blocking_send(Ok(openai_sse(chunk))).is_err() {
+                    delta_cancellation.cancel();
+                }
+            }),
+        );
+        match result {
+            Ok(response) => {
+                let finish = response
+                    .pointer("/choices/0/finish_reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("stop");
+                let _ = sender.blocking_send(Ok(openai_sse(openai_chunk(
+                    &id,
+                    created,
+                    &model,
+                    json!({}),
+                    Some(finish),
+                    None,
+                ))));
+                if include_usage {
+                    let usage = response.get("usage").cloned().unwrap_or_else(|| json!({}));
+                    let _ = sender.blocking_send(Ok(openai_sse(openai_chunk(
+                        &id,
+                        created,
+                        &model,
+                        json!({}),
+                        None,
+                        Some(usage),
+                    ))));
+                }
+            }
+            Err(error) => {
+                let _ = sender.blocking_send(Ok(openai_sse(json!({
+                    "error": {
+                        "message": error.detail(),
+                        "type": match error {
+                            crate::llm::LlmError::InvalidRequest(_) => "invalid_request_error",
+                            crate::llm::LlmError::Unavailable(_) => "service_unavailable",
+                            crate::llm::LlmError::Upstream(_) => "upstream_error",
+                        },
+                        "param": Value::Null,
+                        "code": Value::Null,
+                    }
+                }))));
+            }
+        }
+        let _ = sender.blocking_send(Ok::<Event, Infallible>(Event::default().data("[DONE]")));
+    });
+    Sse::new(ReceiverStream::new(receiver)).into_response()
+}
+
+fn validate_openai_request(request: &crate::llm::ChatRequest) -> Result<(), String> {
+    if !request.temperature.is_finite()
+        || request.temperature < 0.0
+        || !request.top_p.is_finite()
+        || request.top_p <= 0.0
+        || request.top_p > 1.0
+        || request.top_k < 0
+        || request.max_tokens == Some(0)
+        || !request.presence_penalty.is_finite()
+    {
+        return Err("invalid sampling parameters".into());
+    }
+    let messages = request
+        .messages
+        .as_array()
+        .ok_or_else(|| "messages must be a non-empty array".to_string())?;
+    if messages.is_empty() {
+        return Err("messages must be a non-empty array".into());
+    }
+    if messages
+        .last()
+        .and_then(|message| message.get("role"))
+        .and_then(Value::as_str)
+        != Some("user")
+    {
+        return Err("the last message must have role user".into());
+    }
+    let mut images = 0usize;
+    for (index, message) in messages.iter().enumerate() {
+        let role = message.get("role").and_then(Value::as_str).unwrap_or("");
+        if !matches!(role, "system" | "user" | "assistant") {
+            return Err(format!("unsupported message role {role:?}"));
+        }
+        if role == "system" && index != 0 {
+            return Err("system is only allowed as the first message".into());
+        }
+        match message.get("content") {
+            Some(Value::String(_)) => {}
+            Some(Value::Array(parts)) => {
+                for part in parts {
+                    match part.get("type").and_then(Value::as_str) {
+                        Some("text") => {}
+                        Some("image_url") => {
+                            if role != "user" {
+                                return Err("images are only accepted in user messages".into());
+                            }
+                            images += 1;
+                            let url = part
+                                .pointer("/image_url/url")
+                                .and_then(Value::as_str)
+                                .unwrap_or("");
+                            if !url.starts_with("data:image/") || !url.contains(";base64,") {
+                                return Err(
+                                    "only data:image/...;base64 image URLs are supported".into()
+                                );
+                            }
+                        }
+                        other => return Err(format!("unsupported content part type {other:?}")),
+                    }
+                }
+            }
+            _ => return Err("message content must be a string or content parts".into()),
+        }
+    }
+    if images > 4 {
+        return Err("at most four images are accepted per request".into());
+    }
+    Ok(())
+}
+
+fn openai_chunk(
+    id: &str,
+    created: u64,
+    model: &str,
+    delta: Value,
+    finish_reason: Option<&str>,
+    usage: Option<Value>,
+) -> Value {
+    let choices = if usage.is_some() {
+        json!([])
+    } else {
+        json!([{
+            "index": 0,
+            "delta": delta,
+            "finish_reason": finish_reason,
+        }])
+    };
+    json!({
+        "id": id,
+        "object": "chat.completion.chunk",
+        "created": created,
+        "model": model,
+        "choices": choices,
+        "usage": usage,
+    })
+}
+
+fn openai_sse(value: Value) -> Event {
+    Event::default().data(value.to_string())
+}
+
+fn openai_llm_error(error: crate::llm::LlmError) -> Response {
+    let (status, kind) = match error {
+        crate::llm::LlmError::InvalidRequest(_) => {
+            (StatusCode::BAD_REQUEST, "invalid_request_error")
+        }
+        crate::llm::LlmError::Unavailable(_) => {
+            (StatusCode::SERVICE_UNAVAILABLE, "service_unavailable")
+        }
+        crate::llm::LlmError::Upstream(_) => (StatusCode::BAD_GATEWAY, "upstream_error"),
+    };
+    openai_error(status, error.detail(), kind)
+}
+
+fn openai_error(status: StatusCode, message: impl Into<String>, kind: &str) -> Response {
+    (
+        status,
+        Json(json!({
+            "error": {
+                "message": message.into(),
+                "type": kind,
+                "param": Value::Null,
+                "code": Value::Null,
+            }
+        })),
+    )
+        .into_response()
 }
 
 async fn enhance_prompt(
@@ -4666,7 +5093,7 @@ async fn enhance_prompt(
         )
     })?;
     let settings = current_settings(&state);
-    if let Some(reason) = crate::llm::block_reason(&settings) {
+    if let Some(reason) = crate::llm::block_reason(&settings, &state.llm) {
         return Err(fail(StatusCode::SERVICE_UNAVAILABLE, reason));
     }
     let catalog = open_catalog(&state)?;
@@ -4685,6 +5112,12 @@ async fn enhance_prompt(
         .and_then(|v| v.as_str())
         .unwrap_or("");
     let catalog_id = assistant_model_id(&settings, &catalog);
+    if !provider_model_ready(&state, &settings, &catalog_id) {
+        return Err(fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("assistant model {catalog_id} is not installed or configured"),
+        ));
+    }
     let model = crate::llm::resolve_model(&settings, &catalog_id);
     let messages = crate::llm::build_enhance_messages(&prompt, target_action, style);
     let chat = crate::llm::ChatRequest {
@@ -4693,8 +5126,9 @@ async fn enhance_prompt(
         temperature: 0.65,
         top_p: 0.9,
         max_tokens: Some(200),
+        ..Default::default()
     };
-    let provider = crate::llm::from_settings(&settings);
+    let provider = crate::llm::from_settings(&settings, &state.llm);
     let response = tokio::task::spawn_blocking(move || provider.complete(&chat))
         .await
         .map_err(|err| fail(StatusCode::BAD_GATEWAY, err.to_string()))?
@@ -4718,7 +5152,7 @@ async fn assistant_run(
         )
     })?;
     let settings = current_settings(&state);
-    if let Some(reason) = crate::llm::block_reason(&settings) {
+    if let Some(reason) = crate::llm::block_reason(&settings, &state.llm) {
         return Err(fail(StatusCode::SERVICE_UNAVAILABLE, reason));
     }
     let kind_raw = request
@@ -4789,6 +5223,12 @@ async fn assistant_run(
 
     let catalog = open_catalog(&state)?;
     let catalog_id = assistant_model_id(&settings, &catalog);
+    if !provider_model_ready(&state, &settings, &catalog_id) {
+        return Err(fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("assistant model {catalog_id} is not installed or configured"),
+        ));
+    }
     let model = crate::llm::resolve_model(&settings, &catalog_id);
     let prepared = crate::llm::tasks::prepare(
         model,
@@ -4806,7 +5246,7 @@ async fn assistant_run(
     )
     .map_err(|err| fail(StatusCode::BAD_REQUEST, err))?;
 
-    let provider = crate::llm::from_settings(&settings);
+    let provider = crate::llm::from_settings(&settings, &state.llm);
     let chat = prepared.request;
     let response = tokio::task::spawn_blocking(move || provider.complete(&chat))
         .await
@@ -5310,6 +5750,8 @@ mod task_trace_graph_tests {
             created_at: "2026-01-01 00:00:00".into(),
             started_at: None,
             completed_at: None,
+            batch_id: None,
+            batch_index: None,
         }
     }
 

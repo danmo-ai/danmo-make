@@ -24,11 +24,11 @@ if [[ "$dry_run" -eq 1 && "$push" -eq 1 ]]; then
   exit 1
 fi
 
-mapfile -t tags < <(git -C "$ROOT" tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1,1n -k2,2n -k3,3n)
+# Portable for macOS /bin/bash 3.2 (no mapfile / ${arr[-1]}).
 prev=""
-if [[ ${#tags[@]} -gt 0 ]]; then
-  prev="${tags[-1]}"
-fi
+while IFS= read -r tag; do
+  [[ -n "$tag" ]] && prev="$tag"
+done < <(git -C "$ROOT" tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1,1n -k2,2n -k3,3n)
 
 if [[ -n "$requested" ]]; then
   version="${requested#v}"

@@ -7,13 +7,7 @@
 use serde_json::json;
 
 fn main() {
-    std::process::exit(match run() {
-        Ok(()) => 0,
-        Err(error) => {
-            eprintln!("[cli] error: {error}");
-            1
-        }
-    });
+    danmo_cli::finish(run());
 }
 
 fn run() -> Result<(), String> {
@@ -23,18 +17,18 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
     let host = danmo_cli::Host::new(&args)?;
-    let model = args.require("model")?;
-    let mut request = serde_json::Map::new();
-    request.insert("model".into(), json!(model));
-    request.insert(
-        "source_asset_id".into(),
-        json!(args.require("source-image")?),
-    );
-    request.insert("prompt".into(), json!(args.require("prompt")?));
-    request.insert(
-        "negative_prompt".into(),
-        json!(args.get("negative-prompt").unwrap_or("")),
-    );
+    let mut request = danmo_cli::request_body(&args)?;
+    let model = danmo_cli::request_model(&mut request, &args)?;
+    if let Some(source) = args.get("source-image") {
+        request.insert("source_asset_id".into(), json!(source));
+    }
+    danmo_cli::require_text_flag(&request, "source_asset_id", "source-image")?;
+    danmo_cli::apply_text(&mut request, &args, "prompt")?;
+    danmo_cli::require_text(&request, "prompt")?;
+    danmo_cli::apply_text(&mut request, &args, "negative-prompt")?;
+    request
+        .entry("negative_prompt")
+        .or_insert_with(|| json!(""));
     danmo_cli::apply_options(
         &mut request,
         &args,
@@ -48,10 +42,19 @@ fn run() -> Result<(), String> {
             "fps",
         ],
     )?;
-    danmo_cli::run_task(&host, "video.edit", &model, json!(request))
+    danmo_cli::run_task_with_options(
+        &host,
+        "video.edit",
+        &model,
+        json!(request),
+        danmo_cli::RunOptions::from_args(&args),
+    )
 }
 
 const USAGE: &str =
-    "danmo-video-edit --model ID[:version] --source-image PATH --prompt TEXT --output FILE
+    "danmo-video-edit (--model ID[:version] --source-image PATH --prompt TEXT | --request-json JSON | --request-file PATH) --output FILE
   [--negative-prompt TEXT] [--size WxH] [--steps N] [--guidance F] [--shift F]
-  [--seed N] [--num-frames N] [--fps N] [--workspace DIR] [--registry FILE]";
+  [--seed N] [--num-frames N] [--fps N]
+  [--request-json JSON | --request-file PATH|-] [--dry-run] [--json]
+  [--workspace DIR] [--registry FILE]
+  Request JSON matches POST /api/videos/edits; explicit flags override it.";

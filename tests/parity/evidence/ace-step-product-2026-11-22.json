@@ -1,0 +1,109 @@
+{
+  "date": "2026-11-22",
+  "backend": "metal",
+  "engine_test": {
+    "command": "MLX_ENABLE_TF32=0 cargo test --manifest-path native/Cargo.toml -p danmo-engine --features mlx-metal --lib",
+    "passed": 441,
+    "failed": 0,
+    "ignored": 51
+  },
+  "frontend": {
+    "typecheck": "passed",
+    "production_build": "passed",
+    "canvas_unit": "passed"
+  },
+  "scenarios": [
+    {
+      "action": "audio.lm.inspire",
+      "task_id": "e826cf54-0e10-4c35-a704-6603158f5653",
+      "status": "completed"
+    },
+    {
+      "action": "audio.lm.format",
+      "task_id": "4c227865-9834-483d-a307-a3f5e7d4b06f",
+      "status": "completed",
+      "preserved_user_lyrics": true
+    },
+    {
+      "action": "audio.lm.generate",
+      "task_id": "c416d4f3-f8c3-44e4-873c-dd0785dbd27e",
+      "status": "completed",
+      "duration_seconds": 10,
+      "planner_code_count": 50
+    },
+    {
+      "action": "audio.create.turbo",
+      "task_id": "0978dbcb-b444-4699-abe2-0e4e8e526e37",
+      "asset_id": "ast_b6305a4d0e4e4bd680c5",
+      "status": "completed",
+      "duration_seconds": 10,
+      "lyrics_alignment": "dit_cross_attention"
+    },
+    {
+      "action": "audio.create.planner_codes_mp3",
+      "task_id": "38d5d951-07de-48df-b20d-de279e7c0890",
+      "asset_id": "ast_8fdd1115ed2045cba10f",
+      "status": "completed",
+      "duration_seconds": 10,
+      "codec": "mp3"
+    },
+    {
+      "action": "audio.edit.cover-nofsq.timbre.mp3_source_flac_output",
+      "task_id": "9e654c79-502f-43d4-864c-46bfd3e85dbf",
+      "asset_id": "ast_a66f97eaf03544eb9024",
+      "source_asset_id": "ast_db53e7ba3ac840fdb506",
+      "status": "completed",
+      "duration_seconds": 10,
+      "source_sample_rate": 44100,
+      "output_sample_rate": 48000,
+      "timbre_from_source": true,
+      "relation_type": "cover"
+    },
+    {
+      "action": "audio.edit.repaint",
+      "task_id": "94a05c8a-eb4a-446e-9591-b938c3c7bca3",
+      "asset_id": "ast_9601a8c5123249e98748",
+      "status": "completed",
+      "region_seconds": [2.0, 4.0],
+      "relation_type": "repaint"
+    },
+    {
+      "action": "audio.edit.cover.fsq.opus_denoise",
+      "task_id": "ae8c4da5-917d-4a18-bdf6-851c2982882b",
+      "asset_id": "ast_ddff9f8c3a2749c3b205",
+      "status": "completed",
+      "codec": "opus"
+    },
+    {
+      "action": "audio.create.lrc_batch",
+      "task_id": "bb0019e6-fac8-4b3d-af5d-b0b985666720",
+      "asset_ids": ["ast_87e5f7177e484d9e9323", "ast_98315cb1c6a84fb28deb"],
+      "status": "completed",
+      "seeds": [61, 62],
+      "timestamps_removed_from_conditioning": true,
+      "lyrics_alignment": "dit_cross_attention"
+    },
+    {
+      "action": "asset.lyrics_timeline_patch",
+      "asset_id": "ast_db53e7ba3ac840fdb506",
+      "status": "completed",
+      "metadata_and_lrc_sidecar_persisted": true
+    },
+    {
+      "action": "audio.edit.turbo_base_only_rejection",
+      "task_id": "b550d3ae-fea8-41af-9c4b-15496ab8d917",
+      "status": "failed_as_expected"
+    }
+  ],
+  "browser": {
+    "create_edit_separation": "passed",
+    "canvas_edit_toolbar_icons": "passed",
+    "repaint_source_binding": "passed",
+    "generated_audio_preview_and_lyrics": "passed"
+  },
+  "not_verified": [
+    "SFT lego/extract/complete require a complete local SFT DiT; the current workspace does not have one installed",
+    "CUDA was not run in this macOS Metal environment",
+    "make test without MLX features remains blocked by unrelated LongCat Avatar conditional compilation errors"
+  ]
+}

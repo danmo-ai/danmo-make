@@ -59,6 +59,55 @@ export interface Task {
   };
   estimated_wait_seconds?: number;
   progressMessage?: string;
+  batch_id?: string | null;
+  batch_index?: number | null;
+  result?: {
+    asset_ids?: string[];
+    primary_asset_id?: string;
+    [key: string]: unknown;
+  } | null;
+}
+
+export type ImageSeedPolicy = 'increment' | 'fixed' | 'random';
+
+export interface ImageGenerationRecipe {
+  schema_version: 1;
+  media: 'image';
+  action: 'create' | 'upscale';
+  model: string;
+  version?: string;
+  params: Record<string, unknown>;
+  title?: string;
+  prompt?: string;
+  batch_count?: number;
+  seed_policy?: ImageSeedPolicy;
+}
+
+export interface ImageBatch {
+  id: string;
+  title: string;
+  operation: 'create' | 'upscale';
+  status: string;
+  progress: number;
+  seed_policy: ImageSeedPolicy;
+  retry_of?: string | null;
+  created_at: string;
+  task_count: number;
+  total_outputs: number;
+  asset_count?: number;
+  models: string[];
+  counts: {
+    queued: number;
+    running: number;
+    completed: number;
+    failed: number;
+    cancelled: number;
+  };
+  can_cancel: boolean;
+  can_retry: boolean;
+  plan: Record<string, unknown>;
+  tasks?: Task[];
+  assets?: AssetRow[];
 }
 
 export interface QueueState {
@@ -158,6 +207,7 @@ export type PageKey =
   | 'video_create'
   | 'avatar_create'
   | 'audio_create'
+  | 'llm_create'
   | 'lora_train'
   | 'task_queue'
   | 'models'

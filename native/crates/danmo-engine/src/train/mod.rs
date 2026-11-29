@@ -10,7 +10,9 @@ mod loss;
 mod schedule;
 
 #[cfg(feature = "mlx")]
-pub use export::{export_lora_adapters, init_lora_params, LoraTrainParam};
+pub use export::{
+    export_adamw_states, export_lora_adapters, init_lora_params, load_adamw_states, LoraTrainParam,
+};
 #[cfg(feature = "mlx")]
 pub use loop_::{run_lora_train_steps, TrainStepConfig, TrainStepResult};
 #[cfg(feature = "mlx")]

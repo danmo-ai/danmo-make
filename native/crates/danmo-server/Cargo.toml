@@ -14,7 +14,7 @@ default = []
 cuda = ["danmo-engine/cuda"]
 vulkan = ["danmo-engine/vulkan"]
 metal = ["danmo-engine/metal"]
-mlx = ["danmo-engine/mlx", "danmo-resolve/mlx", "dep:danmo-mlx"]
+mlx = ["danmo-engine/mlx", "danmo-resolve/mlx", "dep:danmo-mlx", "dep:danmo-mlx-sys"]
 mlx-metal = ["mlx", "metal", "danmo-engine/mlx-metal", "danmo-mlx/metal"]
 mlx-cuda = ["mlx", "cuda", "danmo-engine/mlx-cuda", "danmo-mlx/cuda"]
 
@@ -27,6 +27,8 @@ danmo-schedule = { path = "../danmo-schedule" }
 danmo-store = { path = "../danmo-store" }
 danmo-otel = { path = "../danmo-otel" }
 danmo-mlx = { path = "../danmo-mlx", optional = true }
+# Direct dep so build.rs receives DEP_MLXC_* link metadata (not re-exported via danmo-mlx).
+danmo-mlx-sys = { path = "../danmo-mlx-sys", optional = true }
 axum = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -36,6 +38,7 @@ tracing = { workspace = true }
 tokio-stream = { version = "0.1", features = ["sync"] }
 ureq = { version = "3.4.2", default-features = false, features = ["rustls"] }
 base64 = "0.22"
+zip = { version = "2.2", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Host memory probe (`hw.memsize`) for Quick Setup recommendations.

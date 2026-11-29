@@ -52,7 +52,7 @@ RunObserver   → task logs, progress, SSE, phase events
 
 - `ResolvedRun`: model, version, family, action, bundle, and device.
 - `ExecutionContext`: task id, cancellation, observer, and start time. Every phase and progress callback uses it.
-- `EngineRequest`: typed common fields plus opaque `family_options`. The family parses its options and rejects unknown fields.
+- `EngineRequest`: typed common fields plus opaque `family_options`. The family parses its options and rejects unknown fields. Image create/edit also carries generic `layout_boxes` and `prompt_mode`; these are capability-neutral contracts used by layout-driven models and are not a FLUX-specific metadata side channel.
 - `Artifact`: primary bytes or a controlled file payload, MIME, metadata, lineage, dimensions or duration, and nested sidecars. PNG, WAV, LRC, and lyric text share one persistence path. Large media is a file manifest, not base64 inside JSON.
 - `EngineOutput` / `EngineResult`: metrics, timings, metadata, artifacts, asset ids, and output paths. Public pipeline types do not contain a family's output struct.
 - `EngineError`: invalid requests, unsupported actions, unknown families, unbuilt actions, device failures, cancellation, observer, resolution, weight, runtime, and persistence errors.
@@ -80,14 +80,16 @@ A new family changes only:
 3. One factory row in `families/mod.rs`.
 4. The capability matrix row for each model, version, and action.
 
-It does not change pipeline, session, common, server, or public DTOs, and it does not edit another family. Registry capabilities and implemented drivers are checked before a task is queued. An unbuilt action stays visible and fails before it runs. Orphan family trees that are not wired in `families/mod.rs` are forbidden; delete them rather than leave parallel source.
+It does not change pipeline, session, common, server, or public DTOs, and it does not edit another family. A genuinely new cross-family capability may extend a neutral DTO or shared component instead of introducing family-specific JSON; FLUX 3 required the generic layout-box/prompt-mode fields and the configuration-driven `common/qwen3vl` trunk. Registry capabilities and implemented drivers are checked before a task is queued. An unbuilt action stays visible and fails before it runs. Orphan family trees that are not wired in `families/mod.rs` are forbidden; delete them rather than leave parallel source.
 
-Denoise formulas that differ stay in the family. Flux2 steps `x + dt * (u + g * (c - u))` on `[channels, seq]`. Z-Image steps `x + dt * (c + g * (c - u))` on `[W, H, C]`. Schedules themselves live in `common/ops`.
+Denoise formulas that differ stay in the family. Flux2 steps `x + dt * (u + g * (c - u))` on `[channels, seq]`. Z-Image steps `x + dt * (c + g * (c - u))` on `[W, H, C]`. FLUX 3 uses a GenerationFacade: its Base runs two-sample CFG while its distilled checkpoint uses `ref_time_in` flow-map updates, with three separate early token modes before joint blocks and a local Qwen3.5 prompt upsampler. Schedules themselves live in `common/ops`.
 
 ## 5. Shared components
 
 - `common/qwen3`: tokenizer and tower. Callers pass layer indices, a thinking flag, and output width.
 - `common/qwen25vl`: shared trunk. Callers choose the layer output, including an intermediate layer with no final norm.
+- `common/qwen3vl`: MLX Qwen3-VL text trunk with configuration-driven geometry, MRoPE, causal padding, and selected hidden-state capture; `common/qwen3vl_vision` owns the matching patch/position/DeepStack vision trunk. Prompt presentation, packed media layout, and prompt upsampling stay in the owning family.
+- `common/qwen35`: unified Qwen3.5 text/vision model, including hybrid Gated DeltaNet/full attention, KV cache, MRoPE, patch merging, and token decoding. The registry exposes these as LLM capabilities rather than a separate VLM category.
 - `common/vae`: AutoencoderKL configured by `VaeSpec`, including tiling and a stream cache when more than one family needs them. **VAE rule:** only topologies that match and differ by configuration enter `common/vae`. Causal / 3D / product-specific VAEs stay in the family until a second identical topology appears.
 - `common/png`, `common/image`, `common/ffmpeg`: pixels, resize and color, and process-spawned media.
 - `common/ops`: sigma schedules, deterministic normal noise, sinusoidal embeddings, and non-finite checks.
@@ -110,7 +112,7 @@ Metal and CUDA are separate build features and separate artifacts (`mlx-metal`, 
 
 One process owns one long-lived executor thread for generation. That thread creates arrays, streams, compiled functions, and the model cache. `Array`, `Device`, and `Stream` are thread-affine and are not sent off the executor. HTTP and Tokio threads pass plain data, paths, bytes, and cancellation tokens. Nested `Executor::execute` deadlocks. Cancellation is checked at step, token, tile, and chunk boundaries. A panic or a worker crash fails the task. It does not retry on another device. Every MLX family (including video facades) must run generation work through this executor; creating a private `Stream::gpu()` on the task thread is a structural violation.
 
-The local assistant uses its own worker (**target; builtin path is still a stub**). A chat completion does not wait behind a long denoise. Training may share the MLX executor for compute but must not block the generation queue indefinitely; see §4. The control plane assigns each worker a memory budget and records it.
+The local Qwen3.5 assistant uses its own worker and MLX executor. A chat completion does not wait behind a long denoise. Its resident model cache has revision-aware model switching, TTL expiry, explicit unload, and per-request cancellation. Training may share the MLX executor for compute but must not block the generation queue indefinitely; see §4. The control plane assigns each worker a memory budget and records it.
 
 Compiled closures are shape-specialized. Tables that do not depend on the traced tensors, such as RoPE, are computed outside the closure. A family does not keep a global or thread-local weight cache.
 
@@ -130,7 +132,7 @@ Affine int4 and int8 stay packed: uint32 codes, scales, and biases live in an op
 
 The registry publishes exactly one quantization tier per base model: `q4-mixed`, a `kind: "derived"` version that derives from the dense version. Nothing downloads a quantized package; `weights/quantize.rs` and `derive.rs` are the only producers, and the installer plus `danmo-quantize` share them.
 
-- A recipe in `default_config/quant_recipes/<id>.json` names the components to rewrite, `keep_dense` globs for the sensitive tensors (embeddings, norms, modulations, final projections), a `min_elements` floor, and one `{bits, group_size}` pair. One recipe quantizes every selected layer at one level because the loader rejects a bundle whose packed layers disagree.
+- A recipe in `default_config/quant_recipes/<id>.json` names the components to rewrite, optional `exclude` root names skipped when copying the dense tree, `keep_dense` globs for sensitive tensors (norms, modulations, model-level I/O — not block `ff.proj_in` / `ff.proj_out`), a `min_elements` floor, and one `{bits, group_size}` pair. One recipe quantizes every selected layer at one level because the loader rejects a bundle whose packed layers disagree. LLM recipes (Qwen3 / Qwen3-VL) quantize embeddings and use `group_size: 64` to stay near mlx-community 4-bit sizes.
 - Conversion runs on a CPU stream inside the process MLX executor. Output is the published layout the loader already reads: `{base}.weight` packed uint32 plus `{base}.scales` / `{base}.biases`, shard metadata `quantization_level`, and the untouched components copied verbatim.
 - `bundle.manifest.json` carries `format: "danmo-mlx-quantized"`, `format_version`, the recipe id and a hash of the recipe file, and a layout digest of the dense source. A recipe edit or a re-published base invalidates the bundle, and the load fails loud with a re-convert instruction. A converter that already owns a layout (LTX's split Comfy pack) reuses its own hook and gets the same manifest stamped afterwards.
 - A dense base is kept as the source of truth. Deleting it leaves the converted bundle usable but blocks converting another recipe until the base is re-installed.
@@ -143,12 +145,16 @@ The executor owns weights, compiled functions, and conditioning arrays. Cache id
 
 `danmo-server` maps HTTP DTOs to `EngineRequest`, implements the ports, and writes task JSON. One worker owns generation execution. Cancellation is registered in `danmo-schedule`, delivered through `ExecutionContext`, and stored as `cancelled`. Training may use a separate blocking path until it has its own worker; downloads use a separate store. An `EngineRouter` that unifies capability-driven routing is **target**, not current code.
 
+Persistent image production batches are control-plane records in `danmo-store`. Submission validates and writes the batch plus ordinary generation/upscale tasks in one transaction; cancel and retry operate on those tasks. Batch execution still goes through the same single worker and `Engine::execute` path, with no second runtime, family dispatch, or parallel MLX executor. Export reads persisted tasks and assets and adds a JSON manifest without changing the original media.
+
 Invalid `DANQING_HTTP_PORT`, a missing MLX Cargo feature (`mlx-metal` / `mlx-cuda`), or a database init error fails startup. Registry JSON is opened on demand today; **startup-time registry validation is a tracked gap** and should fail loud once wired. Dequeue and task-finish failures are logged. They are not turned into an empty queue.
 
 The active control plane is the only writer of tasks and assets for the generation queue. A worker returns events and a file manifest. SSE progress is still polled from the DB (realtime push unfinished), but the stream emits `progress`/`status` only when values change and polls at ~200ms — unconditional 30ms emits starved the WebView during MLX denoise.
 
 Server adapters must not grow family-id branches. Availability gates call `danmo_engine::ensure_available`, capability checks read `FamilySpec`, and the training family comes from the catalog entry. The task-kind → `EngineRequest` mapping lives in `danmo_engine::engine_request` (`adapter.rs`) and is shared by every host.
 
-A second host is the `danmo-cli` crate (`danmo-generate`, `danmo-edit`, `danmo-audio-generate`, `danmo-audio-edit`, `danmo-video-generate`, `danmo-video-edit`). It runs the same `Engine::execute` path without HTTP: installed-bundle and LoRA weight resolution is shared with the server through `danmo-resolve`; sources are file paths, not asset ids; artifacts persist to `--output`. The CLI is not a second engine and adds no family branches.
+A second host is the `danmo-cli` crate (`danmo-generate`, `danmo-edit`, `danmo-audio-generate`, `danmo-audio-edit`, `danmo-video-generate`, `danmo-video-edit`). It runs the same `Engine::execute` path without HTTP: installed-bundle and LoRA weight resolution is shared with the server through `danmo-resolve`; sources are file paths, not asset ids; artifacts persist to `--output`. Each creation command accepts the corresponding REST-shaped JSON body, and exposes dry-run request validation and JSON results for automation. The CLI is not a second engine and adds no family branches. Agent test recipes live in `docs/cli_agent_testing.md`.
 
-Product assistant routes (`/v1/llm/model`, `/v1/vision/model`, `/api/chat/enhance-prompt`, `/api/assistant/run`) call an internal LLM client for in-app enhance, creative-assistant, and related helpers only. The client may use the local MLX assistant worker (**target; builtin is a stub that fails loud**) or an OpenAI-compatible backend from settings; it is not a public chat proxy. A missing local model and a missing cloud configuration both fail the request.
+Product assistant routes (`/v1/llm/model`, `/v1/vision/model`, `/api/chat/enhance-prompt`, `/api/assistant/run`) call an internal LLM client for in-app enhance, creative-assistant, and related helpers. The client uses either the local MLX assistant worker or an OpenAI-compatible backend from settings; provider selection never silently falls back to the other backend. A missing local model and a missing cloud configuration both fail the request.
+
+The OpenAI-compatible surface is `GET /v1/models` and `POST /v1/chat/completions`. It serves installed LLM cards (including their vision capabilities) through the selected provider and supports streamed reasoning/content deltas, finish/usage chunks, sampling parameters, `reasoning_effort=off|low|medium|high`, and image data URLs. Chat images are decoded and resized for the request; they are not persisted as studio assets. Remote image URLs are rejected rather than fetched by the server.

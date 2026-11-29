@@ -19,6 +19,7 @@ pub trait DitImageSession {
         self: Box<Self>,
         ctx: &GgmlContext,
         latents: &[f32],
+        exec: &ExecutionContext,
     ) -> Result<DitDecode, EngineError>;
 }
 

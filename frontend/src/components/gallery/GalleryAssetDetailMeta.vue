@@ -1,5 +1,10 @@
 <template>
   <div class="gallery-asset-detail-meta">
+    <div v-if="showPrompt && inputPrompt" class="gallery-asset-detail-meta__section">
+      <span class="gallery-asset-detail-meta__label">{{ $t('create.originalPrompt') }}</span>
+      <p class="gallery-asset-detail-meta__prompt gallery-asset-detail-meta__prompt--muted">{{ inputPrompt }}</p>
+    </div>
+
     <div v-if="showPrompt && promptText" class="gallery-asset-detail-meta__section">
       <div class="gallery-asset-detail-meta__head">
         <span class="gallery-asset-detail-meta__label">{{ $t('gallery.prompt') }}</span>
@@ -11,6 +16,9 @@
         >
           <DqIcon><CopyDocument /></DqIcon>
         </DqIconButton>
+        <DqButton v-if="taskId" type="text" size="sm" @click="emit('reuse', item)">
+          {{ $t('production.reuseParameters') }}
+        </DqButton>
       </div>
       <p class="gallery-asset-detail-meta__prompt">{{ promptText }}</p>
     </div>
@@ -169,6 +177,9 @@ const props = defineProps<{
   item: GalleryItem;
   showPrompt?: boolean;
 }>();
+const emit = defineEmits<{
+  (e: 'reuse', item: GalleryItem): void;
+}>();
 
 const { t: $t } = useI18n();
 
@@ -197,6 +208,7 @@ const mergedItem = computed((): GalleryItem => {
 });
 
 const promptText = computed(() => (props.item.prompt || '').trim());
+const inputPrompt = computed(() => metaText(mergedItem.value, 'input_prompt'));
 const revisedPrompt = computed(() => metaText(mergedItem.value, 'revised_prompt'));
 const negativePrompt = computed(() =>
   metaText(mergedItem.value, 'negative_prompt', 'negativePrompt'),

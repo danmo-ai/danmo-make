@@ -9,4 +9,7 @@ fn main() {
             println!("cargo:rustc-link-arg=-Wl,-rpath,{dir}");
         }
     }
+    if std::env::var("CARGO_CFG_TARGET_OS").ok().as_deref() == Some("macos") {
+        println!("cargo:rustc-link-arg=-Wl,-rpath,@loader_path");
+    }
 }

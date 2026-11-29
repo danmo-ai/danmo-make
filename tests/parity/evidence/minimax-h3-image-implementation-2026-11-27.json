@@ -1,0 +1,98 @@
+{
+  "model": "minimax-h3-image",
+  "date": "2026-11-27",
+  "status": "implementation_in_progress",
+  "implementation": {
+    "runtime": "native Rust MLX GenerationFacade",
+    "actions": [
+      "create",
+      "rewrite"
+    ],
+    "distribution": {
+      "dense": {
+        "version": "bf16",
+        "repo_id": "VisualInference/MiniMax-H3-Image-MLX-bf16",
+        "layout": "dit/te/tokenizer/vae layer-sharded safetensors"
+      },
+      "derived": {
+        "version": "q4-mixed",
+        "recipe": "minimax-h3-image-q4-mixed-v1",
+        "bits": 4,
+        "group_size": 64,
+        "components": [
+          "dit/blocks",
+          "te/layers"
+        ],
+        "prequantized_download": false
+      }
+    },
+    "features": [
+      "six-step PDD",
+      "50-layer streamed DiT with next-block async evaluation",
+      "50-layer streamed Qwen3-VL text conditioning",
+      "27-layer Qwen3-VL vision with DeepStack",
+      "up to 16 ordered reference images",
+      "CPU MT19937 NormalFill16 noise",
+      "FP32 tiled VAE encode/decode",
+      "official 4 MP minimum canvas and Lanczos output resize",
+      "cancellation, progress, PNG artifacts and edit lineage"
+    ]
+  },
+  "verification": {
+    "family_tests": {
+      "command": "cargo test --manifest-path native/Cargo.toml -p danmo-engine --features mlx-metal --lib minimax_h3_image",
+      "passed": 16,
+      "failed": 0
+    },
+    "common_qwen3vl_tests": {
+      "command": "cargo test --manifest-path native/Cargo.toml -p danmo-engine --features mlx-metal --lib common::qwen3vl",
+      "passed": 5,
+      "failed": 0
+    },
+    "catalog_tests": {
+      "passed": 5,
+      "failed": 0
+    },
+    "resolve_tests": {
+      "command": "cargo test --manifest-path native/Cargo.toml -p danmo-resolve --features danmo-engine/mlx-metal",
+      "passed": 5,
+      "failed": 0
+    },
+    "cli_check": "passed",
+    "server_check": "passed",
+    "frontend_typecheck": "passed",
+    "frontend_build": "passed",
+    "cargo_fmt_check": "passed",
+    "full_engine_suite": {
+      "passed": 480,
+      "failed": 3,
+      "ignored": 52,
+      "h3_image_failures": 0,
+      "existing_failures": [
+        "families::ernie_image::mlx::train::tests::metal_checkpoint_resume_matches_uninterrupted_training_and_exports_for_inference",
+        "families::z_image::mlx::attention::tests::metal_attention_matches_host_reference",
+        "families::z_image::mlx::blocks::tests::metal_context_and_adaln_blocks_match_host_reference"
+      ]
+    },
+    "mlx_wrapper_suite": {
+      "unit_tests_passed": 36,
+      "architecture_failure": "existing danmo-cli raw MLX binding exposure in safe_wrapper_is_the_only_mlx_sys_consumer"
+    }
+  },
+  "real_weights": {
+    "installed": false,
+    "bundle_resolution_test": "passed",
+    "real_weight_parity": "pending",
+    "create_e2e": "pending",
+    "single_reference_edit_e2e": "pending",
+    "multi_reference_edit_e2e": "pending",
+    "native_4k_e2e": "pending",
+    "memory_and_warm_performance": "pending",
+    "cuda": "pending",
+    "quantized_metal_performance": "not_applicable"
+  },
+  "notes": [
+    "No Python product runtime or prequantized registry download was added.",
+    "The implementation and unit/build checks are not presented as real-weight acceptance."
+  ]
+}

@@ -53,11 +53,33 @@
       <DqIcon :size="14"><MagicStick /></DqIcon>
     </DqIconButton>
     <span class="canvas-multi-toolbar__sep" />
+    <DqIconButton type="text" size="sm" :label="$t('production.compare')" @click="$emit('compare')">
+      <span class="canvas-multi-toolbar__glyph">⇄</span>
+    </DqIconButton>
+    <DqIconButton type="text" size="sm" :label="$t('production.favorite')" @click="$emit('favorite')">
+      <span class="canvas-multi-toolbar__glyph">★</span>
+    </DqIconButton>
+    <DqIconButton type="text" size="sm" :label="$t('production.batchUpscale')" @click="$emit('upscale')">
+      <DqIcon :size="14"><ZoomIn /></DqIcon>
+    </DqIconButton>
+    <DqIconButton type="text" size="sm" :label="$t('production.exportSelected')" @click="$emit('export')">
+      <DqIcon :size="14"><Download /></DqIcon>
+    </DqIconButton>
+    <span class="canvas-multi-toolbar__sep" />
     <DqIconButton
       type="text"
       size="sm"
       :label="$t('canvas.removeFromCanvas')"
       @click="$emit('remove')"
+    >
+      <DqIcon :size="14"><Close /></DqIcon>
+    </DqIconButton>
+    <DqIconButton
+      type="text"
+      size="sm"
+      :label="$t('canvas.deleteAsset')"
+      class="canvas-multi-toolbar__danger"
+      @click="$emit('delete')"
     >
       <DqIcon :size="14"><Delete /></DqIcon>
     </DqIconButton>
@@ -66,7 +88,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Delete, MagicStick } from '@danqing/dq-shell';
+import { Close, Delete, Download, MagicStick, ZoomIn } from '@danqing/dq-shell';
 import { useI18n } from 'vue-i18n';
 import type { AlignMode, DistributeMode } from '@/utils/canvasGeometry';
 
@@ -81,8 +103,13 @@ defineEmits<{
   (e: 'align', mode: AlignMode): void;
   (e: 'distribute', mode: DistributeMode): void;
   (e: 'remove'): void;
+  (e: 'delete'): void;
   (e: 'snap-staging'): void;
   (e: 'train-lora'): void;
+  (e: 'compare'): void;
+  (e: 'favorite'): void;
+  (e: 'upscale'): void;
+  (e: 'export'): void;
 }>();
 
 const { t } = useI18n();
@@ -137,5 +164,9 @@ const toolbarStyle = computed(() => ({
   width: 14px;
   text-align: center;
   display: inline-block;
+}
+
+.canvas-multi-toolbar__danger {
+  color: var(--dq-danger);
 }
 </style>

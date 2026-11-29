@@ -662,9 +662,19 @@ mod real_pe_parity_tests {
     #[test]
     #[ignore = "loads the official 7.7 GB prompt enhancer"]
     fn installed_prompt_enhancer_logits_match_reference_on_device() {
-        let directory = std::path::PathBuf::from(std::env::var("DANQING_TEST_ERNIE_PE_DIR").unwrap());
-        let reference: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(std::env::var("DANQING_TEST_ERNIE_PE_REFERENCE").unwrap()).unwrap()).unwrap();
-        let ids: Vec<i32> = reference["ids"].as_array().unwrap().iter().map(|value| value.as_i64().unwrap() as i32).collect();
+        let directory =
+            std::path::PathBuf::from(std::env::var("DANQING_TEST_ERNIE_PE_DIR").unwrap());
+        let reference: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(std::env::var("DANQING_TEST_ERNIE_PE_REFERENCE").unwrap())
+                .unwrap(),
+        )
+        .unwrap();
+        let ids: Vec<i32> = reference["ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_i64().unwrap() as i32)
+            .collect();
         #[cfg(feature = "mlx-metal")]
         let stream = Stream::gpu().unwrap();
         #[cfg(not(feature = "mlx-metal"))]
@@ -673,7 +683,12 @@ mod real_pe_parity_tests {
         let weights = load_pe(&directory, &stream).unwrap();
         let mut cache = None;
         let actual = step_logits(&weights, config, &ids, &mut cache, &stream).unwrap();
-        let expected: Vec<f32> = reference["logits"].as_array().unwrap().iter().map(|value| value.as_f64().unwrap() as f32).collect();
+        let expected: Vec<f32> = reference["logits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_f64().unwrap() as f32)
+            .collect();
         let mut error = 0.0;
         let mut norm = 0.0;
         let mut max_abs = 0.0f32;

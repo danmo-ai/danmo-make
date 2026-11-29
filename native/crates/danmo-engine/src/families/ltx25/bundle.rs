@@ -97,10 +97,12 @@ pub fn ingest_from_hook(
             "LTX 2.5 quantization group_size {group_size} is invalid"
         ));
     }
+    // Default on: after ingest the runtime shards are the product; leaving the
+    // published BF16 downloads doubles disk use and leaks into derived q4.
     let cleanup_source = hook_spec
         .get("cleanup_source")
         .and_then(Value::as_bool)
-        .unwrap_or(false);
+        .unwrap_or(true);
     // Conversion runs on the process MLX executor thread; no private stream.
     let target = bundle_root.to_path_buf();
     let quantization = quantize.map(|bits| Quantization {
@@ -462,7 +464,11 @@ fn cleanup_published_sources(bundle_root: &Path, log: &dyn Fn(&str)) -> Result<(
     for dir in SOURCE_DIRS {
         let path = bundle_root.join(dir);
         if path.is_dir() {
-            let _ = std::fs::remove_dir(&path);
+            // Dirs still hold download-receipt.json after the weight files go;
+            // remove_dir alone leaves ~65GB of published BF16 next to the
+            // ingested runtime shards.
+            std::fs::remove_dir_all(&path)
+                .map_err(|error| format!("cleanup {}: {error}", path.display()))?;
         }
     }
     log(&format!(

@@ -65,6 +65,79 @@ function stripAssetFromSessionState(
   };
 }
 
+function stripAssetsFromSessionState(
+  state: CanvasSessionState,
+  paths: string[],
+): CanvasSessionState {
+  let next = state;
+  for (const path of paths) {
+    if (!path) continue;
+    next = stripAssetFromSessionState(next, path);
+  }
+  return next;
+}
+
+/** After hard-deleting assets: purge live session + other sessions + preview override. */
+export async function purgeDeletedAssetPaths(args: {
+  paths: string[];
+  store: CanvasStore;
+  sessionAssetIdsBySession: { value: Record<string, string[]> };
+  stripPreviewOverride: { value: GalleryItem[] | null };
+  previewVisible: { value: boolean };
+  selectedIndex: { value: number };
+  rebuildSessionAssetIndex: () => Promise<void>;
+}): Promise<void> {
+  const paths = [...new Set(args.paths.filter((p) => p && p.startsWith('asset:')))];
+  if (!paths.length) return;
+
+  const idSet = new Set(
+    paths.map((p) => p.slice('asset:'.length)).filter(Boolean),
+  );
+
+  args.store.purgeAssets(paths);
+
+  const sessionsToPatch = Object.entries(args.sessionAssetIdsBySession.value || {})
+    .filter(([, ids]) => (ids || []).some((id) => idSet.has(id)))
+    .map(([sid]) => sid);
+
+  const liveId = unref(args.store.sessionId);
+  for (const sid of sessionsToPatch) {
+    if (sid === liveId) continue;
+    try {
+      const detail = await api.canvas.getSession(sid);
+      await api.canvas.updateSession(sid, {
+        state: stripAssetsFromSessionState(detail.state, paths),
+      });
+    } catch {
+      // Session may have been deleted; index rebuild will drop it.
+    }
+  }
+
+  if (liveId && sessionsToPatch.includes(liveId)) {
+    // Live store already purged; flush so server state matches before index rebuild.
+    try {
+      await args.store.flushPersistBarrier();
+    } catch {
+      /* ignore */
+    }
+  }
+
+  if (args.stripPreviewOverride.value?.length) {
+    const next = args.stripPreviewOverride.value.filter((g) => !paths.includes(g.path));
+    args.stripPreviewOverride.value = next.length ? next : null;
+    if (!next.length) {
+      args.previewVisible.value = false;
+    } else {
+      args.selectedIndex.value = Math.min(args.selectedIndex.value, next.length - 1);
+    }
+  } else if (args.previewVisible.value) {
+    // Preview may be browsing the live gallery list; parent removes items separately.
+  }
+
+  await args.store.refreshSessions();
+  await args.rebuildSessionAssetIndex();
+}
+
 /**
  * Shared strip-list / preview-transfer IA for image, video, and audio create pages.
  */
@@ -421,6 +494,18 @@ export function useCanvasStripIa(opts: {
     previewSourceSessionId.value = '';
   }
 
+  async function onAssetsDeleted(paths: string[]) {
+    await purgeDeletedAssetPaths({
+      paths,
+      store,
+      sessionAssetIdsBySession,
+      stripPreviewOverride,
+      previewVisible,
+      selectedIndex,
+      rebuildSessionAssetIndex,
+    });
+  }
+
   async function onPreviewTransfer(payload: {
     item: GalleryItem;
     targetSessionId: string;
@@ -523,6 +608,7 @@ export function useCanvasStripIa(opts: {
     onStripDelete,
     markPreviewSource,
     clearPreviewOverride,
+    onAssetsDeleted,
     onPreviewTransfer,
     canvasTitleLabel,
   };

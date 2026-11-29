@@ -16,6 +16,8 @@ export const DQ_STORAGE = Object.freeze({
   COPILOT_HANDOFF: 'dq-studio.copilotHandoff.v4',
   COPILOT_NAV: 'dq-studio.copilotNav.v4',
   COPILOT_CARDS_COLLAPSED: 'dq-studio.copilotCardsCollapsed.v4',
+  LLM_MODEL: 'dq-studio.llmCreateModel.v1',
+  LLM_REASONING: 'dq-studio.llmReasoningEffort.v1',
   MODELS_CATEGORY: 'dq-studio.modelsCategory.v4',
   MODEL_FILTER_INSTALLED: 'dq-studio.modelFilterInstalled.v4',
   MODEL_FILTER_COMMERCIAL: 'dq-studio.modelFilterCommercial.v4',

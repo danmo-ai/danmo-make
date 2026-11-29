@@ -1,0 +1,54 @@
+{
+  "date": "2026-11-23",
+  "family": "flux3",
+  "stage": "implementation_in_progress",
+  "reference": {
+    "repository": "https://github.com/black-forest-labs/flux-3-image-klein",
+    "commit": "bfc8889a4497f846416f253a3972a1941ac698b9",
+    "distilled": "black-forest-labs/flux-3-image-klein",
+    "base": "black-forest-labs/flux-3-image-klein-base",
+    "prompt_upsampler": "black-forest-labs/flux-3-image-klein-pup"
+  },
+  "implemented": [
+    "BF16 distilled 16-step flow-map and Base 50-step CFG4 sampling",
+    "three-mode early DiT plus joint single blocks",
+    "Qwen3-VL 8-layer 20480-wide text conditioning",
+    "local Qwen3.5 PUP with vision, hybrid Gated DeltaNet/full attention and deterministic decoding",
+    "single/multi reference VAE conditioning up to 10 images",
+    "visual bounding-box generation/editing and locked-coordinate reconciliation",
+    "native 4K geometry and LoRA inference",
+    "component-only install planning and prompt-upsampler manifest readiness",
+    "BF16 and locally derived q4-mixed registry tiers",
+    "Web layout editor, final-caption metadata, CLI boxes and prompt-mode options"
+  ],
+  "checks": {
+    "flux3_unit": "13/13 passed: cargo test --manifest-path native/Cargo.toml -p danmo-engine --features mlx-metal --lib flux3",
+    "registry_factory": "passed: registry_and_family_factory_stay_in_sync",
+    "server": "72/72 passed: cargo test --manifest-path native/Cargo.toml -p danmo-server --features metal,mlx-metal",
+    "engine_full": "459 passed, 51 ignored, 3 unrelated existing failures: cargo test --manifest-path native/Cargo.toml -p danmo-engine --features mlx-metal --lib",
+    "frontend": "npm run typecheck, npm run canvas-unit, npm run build passed",
+    "cli": "danmo-generate --model flux3-klein --prompt-mode caption --boxes ... --dry-run --json passed typed request mapping",
+    "format": "make lint passed",
+    "browser": "model library shows FLUX 3 Image Klein, BF16+PUP and local q4-mixed conversion controls"
+  },
+  "existing_failures_not_owned_by_flux3": [
+    "families::ernie_image::mlx::train::tests::metal_checkpoint_resume_matches_uninterrupted_training_and_exports_for_inference",
+    "families::z_image::mlx::attention::tests::metal_attention_matches_host_reference",
+    "families::z_image::mlx::blocks::tests::metal_context_and_adaln_blocks_match_host_reference",
+    "make test default non-MLX build is blocked by existing unconditional danmo_mlx references in families/longcat_avatar/config.rs"
+  ],
+  "gates": {
+    "metal_parity": "pending",
+    "metal_performance": "pending",
+    "metal_e2e": "pending",
+    "cuda_parity": "pending",
+    "cuda_performance": "pending",
+    "cuda_e2e": "pending"
+  },
+  "blockers": [
+    "No FLUX 3 BF16 checkpoint or PUP is installed in the active workspace.",
+    "The registry now uses the verified official ModelScope repositories and awaits the user's download; no real-weight output or performance result is claimed.",
+    "CUDA compilation was attempted on macOS and danmo-mlx-sys correctly rejected it as Linux-only. A Linux CUDA host is required.",
+    "The layout editor passed typecheck/build and model cards were inspected in the browser, but the FLUX 3 card is not installed and no generation task was submitted."
+  ]
+}

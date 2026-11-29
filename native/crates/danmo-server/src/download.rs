@@ -106,6 +106,7 @@ struct RepoQuery {
 struct HubAuth {
     huggingface: String,
     civitai: String,
+    modelscope: String,
     nsfw: bool,
 }
 
@@ -685,7 +686,10 @@ impl Downloads {
         let outcome = self.run_install_hooks(id, &root, std::slice::from_ref(&hook), cancel);
         if cancel.load(Ordering::Relaxed) {
             let _ = fs::create_dir_all(&root);
-            let _ = fs::write(root.join(INSTALL_HOOK_INCOMPLETE), b"quantization cancelled");
+            let _ = fs::write(
+                root.join(INSTALL_HOOK_INCOMPLETE),
+                b"quantization cancelled",
+            );
             return Ok(Done::Cancelled);
         }
         if let Err(error) = outcome {
@@ -722,7 +726,10 @@ impl Downloads {
         }
         if !version_ready(&root) {
             let _ = fs::create_dir_all(&root);
-            let _ = fs::write(root.join(INSTALL_HOOK_INCOMPLETE), b"quantization incomplete");
+            let _ = fs::write(
+                root.join(INSTALL_HOOK_INCOMPLETE),
+                b"quantization incomplete",
+            );
             return Err(format!(
                 "quantization finished but {} is not a ready bundle",
                 root.display()
@@ -1076,6 +1083,9 @@ impl Downloads {
             .read_to_string(&mut body)
             .map_err(|err| format!("reading {url} failed: {err}"))?;
         if !(200..300).contains(&status) {
+            if status == 404 && url.contains("modelscope.cn") && token.is_none() {
+                return Err(format!("GET {url} returned 404: this protected repository requires a ModelScope login, accepted license terms, and modelscope_token (or DANQING_MODELSCOPE_TOKEN): {}", snippet(&body)));
+            }
             return Err(format!("GET {url} returned {status}: {}", snippet(&body)));
         }
         serde_json::from_str(&body).map_err(|err| format!("{url} was not JSON: {err}"))
@@ -1439,7 +1449,7 @@ fn plan_version(
     {
         repos.push(spec.clone());
     }
-    if repos.is_empty() {
+    if repos.is_empty() && spec.get("components").is_none() {
         return Err("no download is published for this model".into());
     }
     let mut files = Vec::new();
@@ -1552,9 +1562,11 @@ fn component_dest(root: &Path, role: &str, remote_path: &str) -> Result<PathBuf,
         .ok_or_else(|| format!("component path has no file name: {remote_path}"))?;
     Ok(match role {
         "" => root.join(remote_path),
+        "transformer" => root.join("transformer").join(file_name),
         "text_encoder" => root.join("text_encoder").join(file_name),
         "vae" => root.join("vae").join(file_name),
         "tokenizer" => root.join("tokenizer").join(file_name),
+        "prompt_upsampler" => root.join("prompt_upsampler").join(remote_path),
         other => {
             return Err(format!(
                 "component role {other} is not a known bundle component"
@@ -2214,9 +2226,16 @@ fn read_hub_auth(path: &Path) -> HubAuth {
         env("CIVITAI_TOKEN"),
         env("DANQING_CIVITAI_TOKEN"),
     ]);
+    let modelscope = first_nonempty(&[
+        setting("modelscope_token"),
+        env("DANQING_MODELSCOPE_TOKEN"),
+        env("MODELSCOPE_TOKEN"),
+        env("MODELSCOPE_API_TOKEN"),
+    ]);
     HubAuth {
         huggingface,
         civitai,
+        modelscope,
         nsfw: value
             .get("nsfw_enabled")
             .and_then(|v| v.as_bool())
@@ -2237,6 +2256,8 @@ fn token_for(url: &str, auth: &HubAuth) -> Option<String> {
         Some(auth.huggingface.clone())
     } else if url.contains("civitai.com") && !auth.civitai.is_empty() {
         Some(auth.civitai.clone())
+    } else if url.contains("modelscope.cn") && !auth.modelscope.is_empty() {
+        Some(auth.modelscope.clone())
     } else {
         None
     }
@@ -2246,6 +2267,7 @@ fn token_header<'a>(hub: &str, auth: &'a HubAuth) -> Option<&'a str> {
     match hub {
         "huggingface" if !auth.huggingface.is_empty() => Some(auth.huggingface.as_str()),
         "civitai" if !auth.civitai.is_empty() => Some(auth.civitai.as_str()),
+        "modelscope" if !auth.modelscope.is_empty() => Some(auth.modelscope.as_str()),
         _ => None,
     }
 }
@@ -2459,6 +2481,7 @@ fn bundle_manifest_value(quant: &str, root: &Path, files: &[PlannedFile]) -> Res
     let mut transformer = Vec::new();
     let mut text_encoder = Vec::new();
     let mut vae = Vec::new();
+    let mut prompt_upsampler = Vec::new();
     for file in files {
         let rel = rel_under(root, &file.dest)?;
         let Some(role) = manifest_role(&rel) else {
@@ -2468,6 +2491,7 @@ fn bundle_manifest_value(quant: &str, root: &Path, files: &[PlannedFile]) -> Res
             "transformer" => &mut transformer,
             "text_encoder" => &mut text_encoder,
             "vae" => &mut vae,
+            "prompt_upsampler" => &mut prompt_upsampler,
             _ => continue,
         };
         if !slot.iter().any(|path| path == &rel) {
@@ -2477,6 +2501,7 @@ fn bundle_manifest_value(quant: &str, root: &Path, files: &[PlannedFile]) -> Res
     transformer.sort();
     text_encoder.sort();
     vae.sort();
+    prompt_upsampler.sort();
     if transformer.is_empty() {
         return Err("bundle manifest has no transformer file".into());
     }
@@ -2494,6 +2519,9 @@ fn bundle_manifest_value(quant: &str, root: &Path, files: &[PlannedFile]) -> Res
     }
     if !vae.is_empty() {
         files_map["vae"] = role_value(vae);
+    }
+    if !prompt_upsampler.is_empty() {
+        files_map["prompt_upsampler"] = role_value(prompt_upsampler);
     }
     Ok(json!({
         "format": "safetensors",
@@ -2526,6 +2554,9 @@ fn rel_under(root: &Path, dest: &str) -> Result<String, String> {
 }
 
 fn manifest_role(rel: &str) -> Option<&'static str> {
+    if rel.starts_with("prompt_upsampler/") {
+        return Some("prompt_upsampler");
+    }
     let lower = rel.to_ascii_lowercase();
     let weight = lower.ends_with(".safetensors");
     if !weight {
@@ -3142,6 +3173,64 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("component allow_patterns is empty"), "{err}");
+    }
+
+    #[test]
+    fn components_only_bundle_preserves_prompt_upsampler_files_in_the_manifest() {
+        let workspace = PathBuf::from("/tmp/danmo-flux3-root");
+        let spec = json!({
+            "local_path": "models/Image/flux3/bf16",
+            "source": "huggingface",
+            "components": [{
+                "role": "transformer", "repo_id": "acme/dit", "allow_patterns": ["model.safetensors"]
+            }, {
+                "role": "text_encoder", "repo_id": "acme/dit", "allow_patterns": ["text_encoder/**"]
+            }, {
+                "role": "vae", "repo_id": "acme/dit", "allow_patterns": ["ae.safetensors"]
+            }, {
+                "role": "prompt_upsampler", "repo_id": "acme/pup", "allow_patterns": ["**"]
+            }]
+        });
+        let root = resolve_model_path(&workspace, spec["local_path"].as_str().unwrap());
+        let Plan::Files(files) = plan_version(
+            &spec,
+            &mut |query| {
+                if query.repo_id == "acme/pup" {
+                    Ok(vec![
+                        entry("model.safetensors", 10),
+                        entry("config.json", 1),
+                        entry("tokenizer/tokenizer.json", 2),
+                    ])
+                } else {
+                    Ok(vec![
+                        entry("model.safetensors", 4),
+                        entry("text_encoder/model.safetensors", 3),
+                        entry("text_encoder/config.json", 1),
+                        entry("ae.safetensors", 2),
+                    ])
+                }
+            },
+            &|path| resolve_model_path(&workspace, path),
+        )
+        .unwrap();
+        assert!(files
+            .iter()
+            .any(|file| file.dest.ends_with("transformer/model.safetensors")));
+        assert!(files.iter().any(|file| file
+            .dest
+            .ends_with("prompt_upsampler/tokenizer/tokenizer.json")));
+        let manifest = bundle_manifest_value("bf16", &root, &files).unwrap();
+        assert_eq!(
+            manifest["files"]["transformer"],
+            "transformer/model.safetensors"
+        );
+        assert!(
+            manifest["files"]["prompt_upsampler"]
+                .as_array()
+                .unwrap()
+                .len()
+                >= 3
+        );
     }
 
     #[test]

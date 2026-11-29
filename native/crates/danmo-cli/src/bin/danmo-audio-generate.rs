@@ -1,4 +1,4 @@
-//! danmo-audio-generate — 音乐/歌曲生成 CLI（对应 POST /api/audio/generations）。
+//! danmo-audio-generate — 音乐/歌曲生成 CLI（对应 POST /api/audios/generations）。
 //!
 //! 用法:
 //!   danmo-audio-generate --model ace-step-1.5 --prompt "epic orchestral" \
@@ -9,13 +9,7 @@
 use serde_json::json;
 
 fn main() {
-    std::process::exit(match run() {
-        Ok(()) => 0,
-        Err(error) => {
-            eprintln!("[cli] error: {error}");
-            1
-        }
-    });
+    danmo_cli::finish(run());
 }
 
 fn run() -> Result<(), String> {
@@ -25,17 +19,18 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
     let host = danmo_cli::Host::new(&args)?;
-    let model = args.require("model")?;
-    let lyrics = match args.get("lyrics-file") {
-        Some(path) => {
-            std::fs::read_to_string(path).map_err(|error| format!("lyrics file {path}: {error}"))?
-        }
-        None => args.get("lyrics").unwrap_or("").to_string(),
-    };
-    let mut request = serde_json::Map::new();
-    request.insert("model".into(), json!(model));
-    request.insert("prompt".into(), json!(args.require("prompt")?));
-    request.insert("lyrics".into(), json!(lyrics));
+    let mut request = danmo_cli::request_body(&args)?;
+    let model = danmo_cli::request_model(&mut request, &args)?;
+    danmo_cli::apply_text(&mut request, &args, "prompt")?;
+    danmo_cli::require_text(&request, "prompt")?;
+    if let Some(path) = args.get("lyrics-file") {
+        let lyrics = std::fs::read_to_string(path)
+            .map_err(|error| format!("lyrics file {path}: {error}"))?;
+        request.insert("lyrics".into(), json!(lyrics));
+    } else {
+        danmo_cli::apply_text(&mut request, &args, "lyrics")?;
+    }
+    request.entry("lyrics").or_insert_with(|| json!(""));
     if args.has("instrumental") {
         request.insert("instrumental".into(), json!(true));
     }
@@ -43,22 +38,46 @@ fn run() -> Result<(), String> {
         &mut request,
         &args,
         &[
+            "title",
+            "n",
             "duration",
             "seed",
             "steps",
             "guidance",
+            "vocal-type",
             "vocal-language",
             "bpm",
             "keyscale",
             "timesignature",
             "audio-format",
+            "denoise",
+            "lm-expansion",
+            "dcw-enabled",
+            "dcw-mode",
+            "dcw-wavelet",
+            "dcw-scaler",
+            "dcw-high-scaler",
         ],
     )?;
-    danmo_cli::run_task(&host, "audio.generation", &model, json!(request))
+    let loras = danmo_cli::collect_loras(&host, &args)?;
+    if !loras.is_empty() {
+        request.insert("adapters".into(), json!(loras));
+    }
+    danmo_cli::run_task_with_options(
+        &host,
+        "audio.generation",
+        &model,
+        json!(request),
+        danmo_cli::RunOptions::from_args(&args),
+    )
 }
 
-const USAGE: &str = "danmo-audio-generate --model ID[:version] --prompt TEXT --output FILE
-  [--lyrics TEXT | --lyrics-file PATH] [--instrumental]
+const USAGE: &str = "danmo-audio-generate (--model ID[:version] --prompt TEXT | --request-json JSON | --request-file PATH) --output FILE
+  [--lyrics TEXT | --lyrics-file PATH] [--instrumental] [--n N]
   [--duration SEC] [--seed N] [--steps N] [--guidance F]
-  [--vocal-language LANG] [--bpm N] [--keyscale TEXT] [--timesignature TEXT]
-  [--audio-format wav|mp3|flac] [--workspace DIR] [--registry FILE]";
+  [--vocal-type TEXT] [--vocal-language LANG] [--bpm N]
+  [--keyscale TEXT] [--timesignature TEXT] [--audio-format wav|mp3|flac]
+  [--denoise ID] [--lm-expansion auto|format|off] [--lora ID|PATH[:WEIGHT]]...
+  [--request-json JSON | --request-file PATH|-] [--dry-run] [--json]
+  [--workspace DIR] [--registry FILE]
+  Request JSON matches POST /api/audios/generations; explicit flags override it.";

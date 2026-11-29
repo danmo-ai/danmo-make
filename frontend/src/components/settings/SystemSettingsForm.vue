@@ -201,24 +201,15 @@ function hasLlmChatAction(actions: unknown): boolean {
   return row.chat != null || row.enhance != null;
 }
 
-function hasVlmDescribeAction(actions: unknown): boolean {
-  if (!actions || typeof actions !== 'object') return false;
-  return (actions as Record<string, unknown>).describe != null;
-}
-
 function isLlmCategory(category: unknown): boolean {
   return category === 'llm_models';
 }
 
-function isVlmCategory(category: unknown): boolean {
-  return category === 'vlm_models';
-}
-
-function llmSupportsThink(modelId: unknown): boolean {
-  return /thinking/i.test(String(modelId || '').trim());
-}
-
-const llmThinkSupported = computed(() => llmSupportsThink(props.settings.default_model_llm));
+const llmThinkSupported = computed(() => {
+  const id = String(props.settings.default_model_llm || '').split(':')[0];
+  const config = registryStore.registry?.models?.[id];
+  return (config?.parameters as Record<string, unknown> | undefined)?.reasoning_support === true;
+});
 
 const assistantModelOptions = computed(() => {
   const models = registryStore.registry?.models || {};
@@ -226,8 +217,8 @@ const assistantModelOptions = computed(() => {
     .filter(
       ([, cfg]) =>
         cfg.media === 'llm' &&
-        isVlmCategory(cfg.category) &&
-        hasVlmDescribeAction(cfg.actions),
+        isLlmCategory(cfg.category) &&
+        hasLlmChatAction(cfg.actions),
     )
     .map(([id, cfg]) => ({
       value: id,
@@ -238,9 +229,8 @@ const assistantModelOptions = computed(() => {
 
 watch(
   () => props.settings.default_model_llm,
-  (modelId) => {
-    props.settings.default_model_vlm = modelId;
-    if (!llmSupportsThink(modelId)) {
+  () => {
+    if (!llmThinkSupported.value) {
       props.settings.default_model_llm_think = false;
     }
   },
@@ -563,6 +553,24 @@ watch(
               </DqInput>
               <p class="settings-form-hint settings-form-hint--below-control">
                 {{ $t('settings.huggingfaceTokenDesc') }}
+              </p>
+            </div>
+          </DqPrefRow>
+
+          <DqPrefRow :label="$t('settings.modelscopeToken')" stacked>
+            <div class="settings-stacked-control">
+              <DqInput
+                v-model="settings.modelscope_token"
+                type="password"
+                show-password
+                :placeholder="$t('settings.modelscopeTokenPlaceholder')"
+              >
+                <template #prefix>
+                  <DqIcon><document /></DqIcon>
+                </template>
+              </DqInput>
+              <p class="settings-form-hint settings-form-hint--below-control">
+                {{ $t('settings.modelscopeTokenDesc') }}
               </p>
             </div>
           </DqPrefRow>

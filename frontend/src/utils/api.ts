@@ -6,6 +6,8 @@ import type {
   CanvasSessionSummary,
   GalleryGroup,
   GalleryItem,
+  ImageBatch,
+  ImageGenerationRecipe,
   QueueState,
   RegistryData,
   SettingsData,
@@ -91,7 +93,7 @@ export function taskIdFromSubmitResponse(res: unknown): string {
 }
 
 
-function assetRowToGalleryItem(a: AssetRow): GalleryItem {
+export function assetRowToGalleryItem(a: AssetRow): GalleryItem {
   const aid = a.id;
   const meta = { ...(a.metadata || {}) };
   const rawPath = String(a.path || '');
@@ -487,6 +489,21 @@ export const api = {
       const response = await client.delete(`/api/settings/presets/${encodeURIComponent(name)}`);
       return response.data;
     },
+
+    async getGenerationRecipes(): Promise<Record<string, ImageGenerationRecipe>> {
+      const response = await client.get('/api/settings/generation-recipes');
+      return response.data as Record<string, ImageGenerationRecipe>;
+    },
+
+    async saveGenerationRecipe(name: string, recipe: ImageGenerationRecipe): Promise<Record<string, ImageGenerationRecipe>> {
+      const response = await client.post('/api/settings/generation-recipes', { name, recipe });
+      return response.data as Record<string, ImageGenerationRecipe>;
+    },
+
+    async deleteGenerationRecipe(name: string): Promise<unknown> {
+      const response = await client.delete(`/api/settings/generation-recipes/${encodeURIComponent(name)}`);
+      return response.data;
+    },
   },
 
   gen: {
@@ -530,6 +547,19 @@ export const api = {
       return response.data;
     },
 
+    async setAssetFavorite(assetId: string, favorite: boolean): Promise<AssetRow> {
+      const response = await client.patch(`/api/assets/${encodeURIComponent(assetId)}`, { favorite });
+      return response.data as AssetRow;
+    },
+
+    async exportAssets(options: { assetIds?: string[]; batchId?: string }): Promise<Blob> {
+      const response = await client.post('/api/assets/export', {
+        asset_ids: options.assetIds,
+        batch_id: options.batchId,
+      }, { responseType: 'blob', timeout: LONG_REQUEST_TIMEOUT_MS });
+      return response.data as Blob;
+    },
+
     async reconcileAssets(dryRun = true): Promise<unknown> {
       const response = await client.post('/api/assets/reconcile', {
         dry_run: dryRun,
@@ -568,6 +598,31 @@ export const api = {
     async createImageUpscale(body: Record<string, unknown>): Promise<unknown> {
       const response = await client.post('/api/images/upscales', body);
       return response.data;
+    },
+
+    async createImageBatch(body: Record<string, unknown>): Promise<ImageBatch> {
+      const response = await client.post('/api/images/batches', body);
+      return response.data as ImageBatch;
+    },
+
+    async listImageBatches(limit = 100, offset = 0): Promise<ImageBatch[]> {
+      const response = await client.get('/api/images/batches', { params: { limit, offset } });
+      return (response.data.items || []) as ImageBatch[];
+    },
+
+    async getImageBatch(batchId: string): Promise<ImageBatch> {
+      const response = await client.get(`/api/images/batches/${encodeURIComponent(batchId)}`);
+      return response.data as ImageBatch;
+    },
+
+    async cancelImageBatch(batchId: string): Promise<{ batch: ImageBatch }> {
+      const response = await client.post(`/api/images/batches/${encodeURIComponent(batchId)}/cancel`);
+      return response.data as { batch: ImageBatch };
+    },
+
+    async retryImageBatch(batchId: string): Promise<ImageBatch> {
+      const response = await client.post(`/api/images/batches/${encodeURIComponent(batchId)}/retry`);
+      return response.data as ImageBatch;
     },
 
     async createVideoGeneration(body: Record<string, unknown>): Promise<unknown> {

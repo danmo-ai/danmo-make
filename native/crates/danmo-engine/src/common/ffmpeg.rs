@@ -102,6 +102,7 @@ pub fn decode_audio_to_pcm16_wav(bytes: &[u8]) -> Result<Vec<u8>, EngineError> {
     std::fs::create_dir_all(&dir)
         .map_err(|error| EngineError::Resolve(format!("create {}: {error}", dir.display())))?;
     let input = dir.join("input.audio");
+    let output = dir.join("output.wav");
     let result = std::fs::write(&input, bytes)
         .map_err(|error| EngineError::Resolve(format!("write {}: {error}", input.display())))
         .and_then(|()| {
@@ -123,9 +124,14 @@ pub fn decode_audio_to_pcm16_wav(bytes: &[u8]) -> Result<Vec<u8>, EngineError> {
                 "pcm_s16le".into(),
                 "-f".into(),
                 "wav".into(),
-                "pipe:1".into(),
+                "-y".into(),
+                output.display().to_string(),
             ];
-            run(&ffmpeg, &args, "ffmpeg audio decode").map(|output| output.stdout)
+            run(&ffmpeg, &args, "ffmpeg audio decode").and_then(|_| {
+                std::fs::read(&output).map_err(|error| {
+                    EngineError::Resolve(format!("read {}: {error}", output.display()))
+                })
+            })
         });
     let _ = std::fs::remove_dir_all(&dir);
     result

@@ -41,6 +41,10 @@ pub struct QuantRecipe {
     /// Relative component directories rewritten in place. `"."` is the root.
     #[serde(default = "default_components")]
     pub components: Vec<String>,
+    /// Root entries skipped when copying the rest of the dense tree (e.g. LTX
+    /// published download dirs that survive next to ingested runtime shards).
+    #[serde(default)]
+    pub exclude: Vec<String>,
     /// Tensor-name globs that keep their checkpoint dtype.
     #[serde(default)]
     pub keep_dense: Vec<String>,
@@ -105,6 +109,20 @@ impl QuantRecipe {
                 "recipe {} has an empty keep_dense glob",
                 self.id
             )));
+        }
+        for entry in &self.exclude {
+            if entry.trim().is_empty() || entry == "." || entry.contains("..") {
+                return Err(reject(format!(
+                    "recipe {} exclude {entry:?} is invalid",
+                    self.id
+                )));
+            }
+            if Path::new(entry).is_absolute() || Path::new(entry).components().count() != 1 {
+                return Err(reject(format!(
+                    "recipe {} exclude {entry} must be a single root name",
+                    self.id
+                )));
+            }
         }
         Ok(())
     }
@@ -372,6 +390,13 @@ fn copy_rest(src: &Path, dst: &Path, recipe: &QuantRecipe) -> Result<()> {
             continue;
         }
         if name == "bundle.manifest.json" {
+            continue;
+        }
+        if recipe
+            .exclude
+            .iter()
+            .any(|entry| name.as_os_str() == entry.as_str())
+        {
             continue;
         }
         if owns_root && path.is_file() {
@@ -775,6 +800,16 @@ mod tests {
             "transformer.blocks.0.attn.weight"
         ));
         assert!(!glob_match("blocks.?", "blocks.10"));
+        // `*proj_out*` matches every FF block — do not use it as keep_dense.
+        assert!(glob_match(
+            "*proj_out*",
+            "transformer_blocks.0.ff.proj_out.weight"
+        ));
+        assert!(glob_match("proj_out.weight", "proj_out.weight"));
+        assert!(!glob_match(
+            "proj_out.weight",
+            "transformer_blocks.0.ff.proj_out.weight"
+        ));
     }
 
     #[test]
@@ -821,6 +856,7 @@ mod tests {
             version: 1,
             family: "z_image".into(),
             components: vec!["transformer".into()],
+            exclude: Vec::new(),
             keep_dense: vec!["*norm*".into(), "*embedder*".into()],
             min_elements: 1024,
             quantize: QuantizeLevel {
@@ -894,11 +930,20 @@ mod tests {
         fs::write(src.join("bundle_config.json"), b"{}").unwrap();
         fs::write(src.join("text_encoder/config.json"), b"{\"ok\":true}").unwrap();
 
+        // Published download leftovers must not ride along into q4.
+        fs::create_dir_all(src.join("diffusion_models")).unwrap();
+        fs::write(
+            src.join("diffusion_models/ltx-source.safetensors"),
+            b"leftover",
+        )
+        .unwrap();
+
         let recipe = QuantRecipe {
             id: "flat-q4-mixed-v1".into(),
             version: 1,
             family: "ltx25".into(),
             components: vec![".".into()],
+            exclude: vec!["diffusion_models".into()],
             keep_dense: vec!["*norm*".into()],
             min_elements: 1024,
             quantize: QuantizeLevel {
@@ -927,6 +972,10 @@ mod tests {
             fs::read_to_string(dst.join("text_encoder/config.json")).unwrap(),
             "{\"ok\":true}"
         );
+        assert!(
+            !dst.join("diffusion_models").exists(),
+            "exclude must drop published source dirs"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -950,6 +999,7 @@ mod tests {
             version: 1,
             family: "z_image".into(),
             components: vec!["transformer".into()],
+            exclude: Vec::new(),
             keep_dense: Vec::new(),
             min_elements: 64,
             quantize: QuantizeLevel {
@@ -975,6 +1025,7 @@ mod tests {
             version: 1,
             family: "z_image".into(),
             components: vec!["transformer".into()],
+            exclude: Vec::new(),
             keep_dense: vec!["*norm*".into()],
             min_elements: 1024,
             quantize: QuantizeLevel {
@@ -1022,6 +1073,7 @@ mod tests {
             version: 1,
             family: "z_image".into(),
             components: vec!["transformer".into()],
+            exclude: Vec::new(),
             keep_dense: Vec::new(),
             min_elements: 1024,
             quantize: QuantizeLevel {
@@ -1045,6 +1097,7 @@ mod tests {
             version: 1,
             family: "z_image".into(),
             components: vec!["transformer".into()],
+            exclude: Vec::new(),
             keep_dense: Vec::new(),
             min_elements: 1024,
             quantize: QuantizeLevel {

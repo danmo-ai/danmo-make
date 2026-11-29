@@ -156,6 +156,16 @@ impl MlxWeights {
         self.quantization
     }
 
+    pub fn async_eval(&self) -> Result<()> {
+        for entry in self.tensors.values() {
+            match entry {
+                Entry::Dense { tensor, .. } => Array::async_eval_all(&[tensor])?,
+                Entry::Packed(linear) => linear.async_eval()?,
+            }
+        }
+        Ok(())
+    }
+
     /// Resident bytes of every tensor, packed linears counted packed.
     pub fn nbytes(&self) -> usize {
         self.tensors.values().map(Entry::nbytes).sum()

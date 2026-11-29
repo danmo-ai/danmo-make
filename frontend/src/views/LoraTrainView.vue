@@ -42,6 +42,7 @@
         class="copilot-page__workspace-card studio-surface-card"
       >
         <LoraTrainRunDetail
+          :key="activeRunId"
           :task-id="activeRunId"
           @verify="onVerifyGenerate"
           @deleted="onRunDeleted"
@@ -396,12 +397,13 @@ const trainingUnavailable = computed(
 function recommendedPresetFor(model: string) {
   if (model === 'z-image-turbo') return 'turbo-sft';
   if (model === 'z-image') return 'base-face';
+  if (model === 'ernie-image') return 'ernie-sft';
   return 'turbo-sft';
 }
 
 const recommendedPreset = computed(() => recommendedPresetFor(form.base_model));
 
-const NAMED_PRESETS = new Set(['turbo-sft', 'turbo-diff', 'base-face']);
+const NAMED_PRESETS = new Set(['turbo-sft', 'turbo-diff', 'base-face', 'ernie-sft']);
 
 const presetKeys = computed(() => {
   const fromApi = Object.keys(modelPresets.value || {}).filter((k) => NAMED_PRESETS.has(k));

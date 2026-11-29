@@ -1190,6 +1190,20 @@ body {
  margin-left: 2px;
 }
 
+/*
+ * DqDialog and DqDrawer both ship at z-index 2000/2001 in dq-ui.
+ * When a modal opens from an open drawer (batch planner, recipes, asset
+ * picker, …), equal stacking leaves the drawer covering the dialog.
+ * Keep dialogs above drawers; stay below select (4000) / confirm (7000).
+ */
+.dq-dialog-overlay {
+ z-index: 3000;
+}
+
+.dq-dialog-content {
+ z-index: 3001;
+}
+
 /* 图库视图切换：胶囊分段（原生 button，非 radio） */
 .model-ver-btn.dq-btn {
  height: 30px;

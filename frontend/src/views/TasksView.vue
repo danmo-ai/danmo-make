@@ -14,12 +14,19 @@
         </template>
         <template #filters>
           <DqSegmented
+            v-model="workView"
+            size="sm"
+            :options="workViewOptions"
+          />
+          <DqSegmented
+            v-if="workView === 'tasks'"
             v-model="statusFilter"
             class="tasks-page__filter"
             size="sm"
             :options="statusFilterOptions"
           />
           <DqInput
+            v-if="workView === 'tasks'"
             v-model="searchQuery"
             class="tasks-page__search"
             :placeholder="$t('studio.tasksSearchPlaceholder')"
@@ -39,7 +46,13 @@
         </template>
       </WorkspaceHeader>
 
-      <div class="tasks-page__layout">
+      <ProductionBatches
+        v-if="workView === 'batches'"
+        :initial-batch-id="typeof route.query.batch === 'string' ? route.query.batch : ''"
+        :refresh-key="batchRefreshKey"
+        @select-task="openTaskFromBatch"
+      />
+      <div v-else class="tasks-page__layout">
         <section class="tasks-page__list" :aria-label="$t('studio.tasksPageTitle')">
           <div v-if="visibleTasks.length === 0" class="tasks-page__empty">
             <p class="tasks-page__empty-title">{{ $t('studio.queueEmpty') }}</p>
@@ -219,6 +232,7 @@ import WorkspaceHeader from '@/components/workspace/WorkspaceHeader.vue';
 import TaskIdBadge from '@/components/studio/TaskIdBadge.vue';
 import TaskTraceWaterfall from '@/components/studio/TaskTraceWaterfall.vue';
 import TaskPipelineGraph from '@/components/studio/TaskPipelineGraph.vue';
+import ProductionBatches from '@/components/studio/ProductionBatches.vue';
 import { useTasksStore } from '@/stores/tasks';
 import { api } from '@/utils/api';
 import { $tt } from '@/utils/i18n';
@@ -247,6 +261,21 @@ const loadError = ref<string | null>(null);
 const busy = ref<string | null>(null);
 const statusFilter = ref('all');
 const searchQuery = ref('');
+const workView = ref<'tasks' | 'batches'>(typeof route.query.batch === 'string' ? 'batches' : 'tasks');
+const batchRefreshKey = ref(0);
+const workViewOptions = computed(() => [
+  { label: $tt('production.tasks'), value: 'tasks' },
+  { label: $tt('production.batches'), value: 'batches' },
+]);
+
+function openTaskFromBatch(taskId: string) {
+  workView.value = 'tasks';
+  router.push({ name: 'task_queue', query: { id: taskId } });
+}
+
+watch(() => route.query.batch, (id) => {
+  if (typeof id === 'string' && id) workView.value = 'batches';
+});
 
 const statusFilterOptions = computed(() => [
   { label: $tt('studio.tasksFilterAll'), value: 'all' },
@@ -439,6 +468,7 @@ function selectTask(taskId: string): void {
 }
 
 async function refresh(): Promise<void> {
+  if (workView.value === 'batches') batchRefreshKey.value += 1;
   loading.value = true;
   loadError.value = null;
   try {

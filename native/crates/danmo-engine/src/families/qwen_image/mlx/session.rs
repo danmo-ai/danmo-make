@@ -171,6 +171,7 @@ impl DitImageSession for MlxSession {
         self: Box<Self>,
         _ctx: &GgmlContext,
         latents: &[f32],
+        _exec: &ExecutionContext,
     ) -> Result<DitDecode, EngineError> {
         let vae_key = cache_key(&self.bundle.join("vae")).map_err(from_mlx)?;
         let width = self.width;

@@ -397,7 +397,16 @@ export function strengthToSourceFidelity(strength: unknown, fallback = 0.4): num
 }
 
 /** Enum inference options declared in models_registry (Composer advanced panel). */
-export const COMPOSER_INFERENCE_ENUM_KEYS = ['teacache_mode', 'lemica_mode'] as const;
+export const COMPOSER_INFERENCE_ENUM_KEYS = ['teacache_mode', 'lemica_mode', 'prompt_mode'] as const;
+
+export interface ImageLayoutBox {
+  id: string;
+  desc: string;
+  bbox?: [number, number, number, number];
+  from?: 'target' | `ref_image_${number}`;
+  src_bbox?: [number, number, number, number];
+  tgt_bbox?: [number, number, number, number];
+}
 
 /** Video composer generic enum loop (TeaCache). H3 Veda is a dedicated mutex group. */
 export const VIDEO_INFERENCE_ENUM_KEYS = ['teacache_mode'] as const;
@@ -467,6 +476,10 @@ export function enumOptionI18nKey(paramKey: string, value: string): string | nul
       medium: 'teacacheMedium',
       fast: 'teacacheFast',
     },
+    prompt_mode: {
+      upsample: 'promptUpsample',
+      caption: 'promptCaption',
+    },
     lemica_mode: {
       none: 'lemicaOff',
       slow: 'lemicaSlow',
@@ -485,6 +498,7 @@ export function composerParamLabelI18nKey(paramKey: string): string | null {
   const map: Record<string, string> = {
     teacache_mode: 'teacacheMode',
     lemica_mode: 'lemicaMode',
+    prompt_mode: 'promptMode',
     latent_refine_scale: 'latentRefineScale',
     latent_refine_denoise: 'latentRefineDenoise',
   };
@@ -495,6 +509,7 @@ export function composerParamHintI18nKey(paramKey: string): string | null {
   const map: Record<string, string> = {
     teacache_mode: 'teacacheHint',
     lemica_mode: 'lemicaHint',
+    prompt_mode: 'promptModeHint',
   };
   return map[paramKey] ?? null;
 }

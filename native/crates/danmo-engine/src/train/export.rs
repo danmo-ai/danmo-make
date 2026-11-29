@@ -2,7 +2,7 @@
 
 use crate::error::EngineError;
 use crate::weights::{write_safetensors, SafeTensor};
-use danmo_mlx::{Array, Dtype, RandomKey, Result as MlxResult, Stream};
+use danmo_mlx::{AdamWState, Array, Dtype, RandomKey, Result as MlxResult, SafeTensors, Stream};
 use std::path::Path;
 
 pub struct LoraTrainParam {
@@ -91,4 +91,87 @@ pub fn export_lora_adapters(
         });
     }
     write_safetensors(path, &tensors).map_err(|e| EngineError::message(e.to_string()))
+}
+
+pub fn export_adamw_states(
+    path: &Path,
+    params: &[LoraTrainParam],
+    states: &[AdamWState],
+    stream: &Stream,
+) -> Result<(), EngineError> {
+    if params.is_empty() || states.len() != params.len() * 2 {
+        return Err(EngineError::message(
+            "export_adamw_states: params and optimizer states do not match",
+        ));
+    }
+    let mut owned: Vec<(String, Vec<u8>, Vec<u64>)> = Vec::new();
+    for (param_index, param) in params.iter().enumerate() {
+        for (factor, state) in [
+            ("lora_A", &states[param_index * 2]),
+            ("lora_B", &states[param_index * 2 + 1]),
+        ] {
+            for (moment, array) in [("m", &state.m), ("v", &state.v)] {
+                let values = array
+                    .to_vec_f32(stream)
+                    .map_err(|error| EngineError::message(error.to_string()))?;
+                owned.push((
+                    format!("{}.{}.{}", param.module, factor, moment),
+                    values
+                        .iter()
+                        .flat_map(|value| value.to_le_bytes())
+                        .collect(),
+                    array.shape().into_iter().map(|dim| dim as u64).collect(),
+                ));
+            }
+        }
+    }
+    let tensors: Vec<SafeTensor<'_>> = owned
+        .iter()
+        .map(|(name, data, shape)| SafeTensor {
+            name,
+            dtype: "F32",
+            shape,
+            data,
+        })
+        .collect();
+    write_safetensors(path, &tensors).map_err(|error| EngineError::message(error.to_string()))
+}
+
+pub fn load_adamw_states(
+    path: &Path,
+    params: &[LoraTrainParam],
+    states: &mut [AdamWState],
+    step: u32,
+    stream: &Stream,
+) -> MlxResult<()> {
+    if params.is_empty() || states.len() != params.len() * 2 {
+        return Err(danmo_mlx::Error::new(
+            "load_adamw_states",
+            "params and optimizer states do not match",
+        ));
+    }
+    let tensors = SafeTensors::load(path, &Stream::cpu()?)?;
+    for (param_index, param) in params.iter().enumerate() {
+        for (factor, offset, expected) in [("lora_A", 0, &param.a), ("lora_B", 1, &param.b)] {
+            let state = &mut states[param_index * 2 + offset];
+            for (moment, target) in [("m", &mut state.m), ("v", &mut state.v)] {
+                let name = format!("{}.{}.{}", param.module, factor, moment);
+                let array = tensors.get(&name)?.ok_or_else(|| {
+                    danmo_mlx::Error::new(
+                        "load_adamw_states",
+                        format!("missing optimizer tensor {name}"),
+                    )
+                })?;
+                if array.shape() != expected.shape() {
+                    return Err(danmo_mlx::Error::new(
+                        "load_adamw_states",
+                        format!("optimizer tensor {name} has an invalid shape"),
+                    ));
+                }
+                *target = array.astype(Dtype::Float32, stream)?;
+            }
+            state.step = step as u64;
+        }
+    }
+    Ok(())
 }

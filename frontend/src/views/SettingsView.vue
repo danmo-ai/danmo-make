@@ -151,7 +151,6 @@ const settings = reactive<Record<string, unknown>>({
   auto_save_prompts: true,
   output_format: 'png',
   default_model_llm: 'qwen3.5-4b',
-  default_model_vlm: 'qwen3-vl-4b-instruct',
   default_model_llm_think: false,
   mlx_memory_limit: 120,
   model_cache_ttl_minutes: 30,
@@ -164,6 +163,7 @@ const settings = reactive<Record<string, unknown>>({
   queue_image_first: false,
   civitai_token: '',
   huggingface_token: '',
+  modelscope_token: '',
   nsfw_enabled: false,
   http_api_key_configured: false,
   http_api_key_hint: '',
@@ -356,7 +356,6 @@ const saveSettings = async () => {
       theme: settings.theme,
       output_format: settings.output_format,
       default_model_llm: settings.default_model_llm,
-      default_model_vlm: settings.default_model_vlm,
       default_model_llm_think: settings.default_model_llm_think,
       mlx_memory_limit: settings.mlx_memory_limit,
       model_cache_ttl_minutes: settings.model_cache_ttl_minutes,
@@ -370,6 +369,7 @@ const saveSettings = async () => {
       auto_save_prompts: settings.auto_save_prompts,
       civitai_token: settings.civitai_token || '',
       huggingface_token: settings.huggingface_token || '',
+      modelscope_token: settings.modelscope_token || '',
       nsfw_enabled: settings.nsfw_enabled,
     });
     toast.success($tt('settings.saved'));

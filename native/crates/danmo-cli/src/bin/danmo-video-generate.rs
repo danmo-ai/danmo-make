@@ -7,13 +7,7 @@
 use serde_json::json;
 
 fn main() {
-    std::process::exit(match run() {
-        Ok(()) => 0,
-        Err(error) => {
-            eprintln!("[cli] error: {error}");
-            1
-        }
-    });
+    danmo_cli::finish(run());
 }
 
 fn run() -> Result<(), String> {
@@ -23,14 +17,14 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
     let host = danmo_cli::Host::new(&args)?;
-    let model = args.require("model")?;
-    let mut request = serde_json::Map::new();
-    request.insert("model".into(), json!(model));
-    request.insert("prompt".into(), json!(args.require("prompt")?));
-    request.insert(
-        "negative_prompt".into(),
-        json!(args.get("negative-prompt").unwrap_or("")),
-    );
+    let mut request = danmo_cli::request_body(&args)?;
+    let model = danmo_cli::request_model(&mut request, &args)?;
+    danmo_cli::apply_text(&mut request, &args, "prompt")?;
+    danmo_cli::require_text(&request, "prompt")?;
+    danmo_cli::apply_text(&mut request, &args, "negative-prompt")?;
+    request
+        .entry("negative_prompt")
+        .or_insert_with(|| json!(""));
     danmo_cli::apply_options(
         &mut request,
         &args,
@@ -48,10 +42,19 @@ fn run() -> Result<(), String> {
     if !loras.is_empty() {
         request.insert("adapters".into(), json!(loras));
     }
-    danmo_cli::run_task(&host, "video.generation", &model, json!(request))
+    danmo_cli::run_task_with_options(
+        &host,
+        "video.generation",
+        &model,
+        json!(request),
+        danmo_cli::RunOptions::from_args(&args),
+    )
 }
 
-const USAGE: &str = "danmo-video-generate --model ID[:version] --prompt TEXT --output FILE
+const USAGE: &str = "danmo-video-generate (--model ID[:version] --prompt TEXT | --request-json JSON | --request-file PATH) --output FILE
   [--negative-prompt TEXT] [--size WxH] [--steps N] [--guidance F] [--shift F]
   [--seed N] [--num-frames N] [--fps N] [--lora ID|PATH[:WEIGHT]]...
-  [--workspace DIR] [--registry FILE]";
+  [--request-json JSON | --request-file PATH|-] [--dry-run] [--json]
+  [--workspace DIR] [--registry FILE]
+  Request JSON matches POST /api/videos/generations, including media_references;
+  explicit flags override it.";

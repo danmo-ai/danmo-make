@@ -106,6 +106,140 @@ impl Args {
     }
 }
 
+/// Start with the same JSON object accepted by the corresponding REST route.
+/// Dedicated CLI flags are applied by each binary afterwards and take precedence.
+pub fn request_body(args: &Args) -> Result<Map<String, Value>, String> {
+    let inline = args.get("request-json");
+    let file = args.get("request-file");
+    if inline.is_some() && file.is_some() {
+        return Err("--request-json and --request-file are mutually exclusive".into());
+    }
+    let text = if let Some(json) = inline {
+        json.to_string()
+    } else if let Some(path) = file {
+        if path == "-" {
+            let mut text = String::new();
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)
+                .map_err(|error| format!("read request JSON from stdin: {error}"))?;
+            text
+        } else {
+            std::fs::read_to_string(path)
+                .map_err(|error| format!("request file {path}: {error}"))?
+        }
+    } else {
+        return Ok(Map::new());
+    };
+    let value: Value =
+        serde_json::from_str(&text).map_err(|error| format!("request JSON: {error}"))?;
+    value
+        .as_object()
+        .cloned()
+        .ok_or_else(|| "request JSON must be an object".into())
+}
+
+pub fn apply_image_layout_options(
+    request: &mut Map<String, Value>,
+    args: &Args,
+) -> Result<(), String> {
+    if let Some(raw) = args.get("boxes") {
+        let text = if let Some(path) = raw.strip_prefix('@') {
+            std::fs::read_to_string(path)
+                .map_err(|error| format!("--boxes file {path}: {error}"))?
+        } else {
+            raw.to_string()
+        };
+        let boxes: Value =
+            serde_json::from_str(&text).map_err(|error| format!("--boxes: {error}"))?;
+        if !boxes.is_array() {
+            return Err("--boxes must be a JSON array or @path to one".into());
+        }
+        request.insert("layout_boxes".into(), boxes);
+    }
+    if let Some(mode) = args.get("prompt-mode") {
+        if !matches!(mode, "upsample" | "caption") {
+            return Err("--prompt-mode must be upsample or caption".into());
+        }
+        request.insert("prompt_mode".into(), json!(mode));
+    }
+    if args.has("no-pup") {
+        request.insert("prompt_mode".into(), json!("caption"));
+    }
+    Ok(())
+}
+
+/// Resolve `model` from `--model` or the REST-shaped request body.
+pub fn request_model(request: &mut Map<String, Value>, args: &Args) -> Result<String, String> {
+    if let Some(model) = args.get("model") {
+        request.insert("model".into(), json!(model));
+    }
+    request
+        .get("model")
+        .and_then(Value::as_str)
+        .filter(|model| !model.trim().is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| "model is required; pass --model or request JSON \"model\"".into())
+}
+
+/// Apply an optional text flag using its REST field name (`source-fidelity`
+/// is numeric and belongs to `apply_options` instead).
+pub fn apply_text(request: &mut Map<String, Value>, args: &Args, key: &str) -> Result<(), String> {
+    if let Some(value) = args.get(key) {
+        request.insert(key.replace('-', "_"), json!(value));
+    }
+    Ok(())
+}
+
+pub fn require_text(request: &Map<String, Value>, key: &str) -> Result<(), String> {
+    require_text_flag(request, key, &key.replace('_', "-"))
+}
+
+pub fn require_text_flag(
+    request: &Map<String, Value>,
+    key: &str,
+    flag: &str,
+) -> Result<(), String> {
+    if request.get(key).and_then(Value::as_str).is_some() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{key} is required; pass --{flag} or request JSON \"{key}\""
+        ))
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RunOptions {
+    pub json: bool,
+    pub dry_run: bool,
+}
+
+impl RunOptions {
+    pub fn from_args(args: &Args) -> Self {
+        Self {
+            json: args.has("json"),
+            dry_run: args.has("dry-run"),
+        }
+    }
+}
+
+/// Shared process exit and error format for creation commands.
+pub fn finish(result: Result<(), String>) -> ! {
+    match result {
+        Ok(()) => std::process::exit(0),
+        Err(error) => {
+            let json = std::env::args()
+                .skip(1)
+                .any(|arg| arg == "--json" || arg == "--json=true");
+            if json {
+                eprintln!("{}", json!({"status": "failed", "error": error}));
+            } else {
+                eprintln!("[cli] error: {error}");
+            }
+            std::process::exit(1)
+        }
+    }
+}
+
 /// CLI host: workspace + registry + backend, and the engine ports.
 pub struct Host {
     pub workspace: PathBuf,
@@ -345,7 +479,19 @@ impl RunObserver for CliObserver {
 }
 
 /// Submit one task to the engine and print the persisted output paths.
-pub fn run_task(host: &Host, kind: &str, model: &str, mut request: Value) -> Result<(), String> {
+pub fn run_task(host: &Host, kind: &str, model: &str, request: Value) -> Result<(), String> {
+    run_task_with_options(host, kind, model, request, RunOptions::default())
+}
+
+/// Validate and execute one REST-shaped creation request. Dry runs stop after
+/// typed request mapping; they do not resolve weights or run inference.
+pub fn run_task_with_options(
+    host: &Host,
+    kind: &str,
+    model: &str,
+    mut request: Value,
+    options: RunOptions,
+) -> Result<(), String> {
     let catalog = danmo_catalog::Catalog::open(&host.registry).map_err(|e| e.to_string())?;
     let bare = model.split(':').next().unwrap_or(model);
     let entry = catalog.model(bare).map_err(|e| e.to_string())?;
@@ -371,6 +517,20 @@ pub fn run_task(host: &Host, kind: &str, model: &str, mut request: Value) -> Res
     });
     let engine_request =
         danmo_engine::engine_request(kind, model, &params).map_err(|e| e.to_string())?;
+    if options.dry_run {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "status": "dry_run",
+                "task_id": task_id,
+                "kind": kind,
+                "model": model,
+                "request": request,
+            }))
+            .map_err(|error| error.to_string())?
+        );
+        return Ok(());
+    }
     let engine = Engine::new(host, host, host.backend);
     // CLI runs land in the same trace store as the API so a local generation can
     // be inspected in the task page. A store that cannot be opened fails loud:
@@ -391,7 +551,7 @@ pub fn run_task(host: &Host, kind: &str, model: &str, mut request: Value) -> Res
     let observer = Arc::new(CliObserver {
         trace: Some(trace.clone()),
     });
-    let exec = ExecutionContext::new(task_id, observer);
+    let exec = ExecutionContext::new(task_id.clone(), observer);
     let outcome = engine.execute(engine_request, exec);
     match &outcome {
         Ok(_) => {}
@@ -401,8 +561,23 @@ pub fn run_task(host: &Host, kind: &str, model: &str, mut request: Value) -> Res
     trace.finish();
     telemetry.shutdown().map_err(|error| error.to_string())?;
     let result = outcome.map_err(|e| e.to_string())?;
-    for path in &result.output_paths {
-        println!("{}", path.display());
+    if options.json {
+        let mut summary = result.task_json();
+        let object = summary
+            .as_object_mut()
+            .ok_or_else(|| "engine result is not an object".to_string())?;
+        object.insert("status".into(), json!("succeeded"));
+        object.insert("task_id".into(), json!(task_id));
+        object.insert("kind".into(), json!(kind));
+        object.insert("model".into(), json!(model));
+        println!(
+            "{}",
+            serde_json::to_string(&summary).map_err(|error| error.to_string())?
+        );
+    } else {
+        for path in &result.output_paths {
+            println!("{}", path.display());
+        }
     }
     Ok(())
 }
@@ -568,6 +743,8 @@ pub fn apply_options(
                 json!(int)
             } else if let Ok(float) = raw.parse::<f64>() {
                 json!(float)
+            } else if raw == "true" || raw == "false" {
+                json!(raw == "true")
             } else {
                 json!(raw)
             };
@@ -724,4 +901,50 @@ pub fn run_quantize(
 /// Find a recipe file for `--print-recipe`.
 pub fn find_recipe(workspace: &Path, repo_root: &Path, id: &str) -> Result<String, String> {
     danmo_engine::find_recipe(workspace, repo_root, id).map(|path| path.display().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(rows: &[&str]) -> Args {
+        Args::parse(&rows.iter().map(|row| row.to_string()).collect::<Vec<_>>()).unwrap()
+    }
+
+    #[test]
+    fn rest_request_body_preserves_nested_fields() {
+        let parsed = args(&[
+            "--request-json",
+            r#"{"model":"z-image-turbo","prompt":"apple","metadata":{"test":true}}"#,
+        ]);
+        let mut request = request_body(&parsed).unwrap();
+        assert_eq!(request["metadata"]["test"], true);
+        assert_eq!(
+            request_model(&mut request, &args(&["--model", "override"])).unwrap(),
+            "override"
+        );
+        assert_eq!(request["model"], "override");
+    }
+
+    #[test]
+    fn request_input_is_object_and_exclusive() {
+        let not_object = args(&["--request-json", "[]"]);
+        assert!(request_body(&not_object)
+            .unwrap_err()
+            .contains("must be an object"));
+        let both = args(&["--request-json", "{}", "--request-file", "request.json"]);
+        assert!(request_body(&both)
+            .unwrap_err()
+            .contains("mutually exclusive"));
+    }
+
+    #[test]
+    fn scalar_options_keep_rest_types() {
+        let parsed = args(&["--n", "2", "--guidance", "1.5", "--dcw-enabled", "true"]);
+        let mut request = Map::new();
+        apply_options(&mut request, &parsed, &["n", "guidance", "dcw-enabled"]).unwrap();
+        assert_eq!(request["n"], 2);
+        assert_eq!(request["guidance"], 1.5);
+        assert_eq!(request["dcw_enabled"], true);
+    }
 }

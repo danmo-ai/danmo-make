@@ -63,6 +63,7 @@ pub fn prepare(model: String, task: &AssistantTask<'_>) -> Result<PreparedAssist
                 temperature: 0.65,
                 top_p: 0.9,
                 max_tokens: Some(512),
+                ..Default::default()
             },
             vision_used: false,
         }),
@@ -77,6 +78,7 @@ pub fn prepare(model: String, task: &AssistantTask<'_>) -> Result<PreparedAssist
                     temperature: 0.4,
                     top_p: 0.9,
                     max_tokens: Some(384),
+                    ..Default::default()
                 },
                 vision_used: true,
             })
@@ -96,6 +98,7 @@ pub fn prepare(model: String, task: &AssistantTask<'_>) -> Result<PreparedAssist
                     temperature: 0.4,
                     top_p: 0.9,
                     max_tokens: Some(384),
+                    ..Default::default()
                 },
                 vision_used: true,
             })
@@ -112,6 +115,7 @@ pub fn prepare(model: String, task: &AssistantTask<'_>) -> Result<PreparedAssist
                         temperature: 0.4,
                         top_p: 0.9,
                         max_tokens: Some(256),
+                        ..Default::default()
                     },
                     vision_used: true,
                 })
@@ -123,6 +127,7 @@ pub fn prepare(model: String, task: &AssistantTask<'_>) -> Result<PreparedAssist
                         temperature: 0.4,
                         top_p: 0.9,
                         max_tokens: Some(256),
+                        ..Default::default()
                     },
                     vision_used: false,
                 })

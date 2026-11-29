@@ -1,4 +1,4 @@
-//! ACE-Step LM token sampling (acestep.cpp `sampling.h` top-k / top-p).
+//! language model token sampling (acestep.cpp `sampling.h` top-k / top-p).
 //!
 //! Temperature → softmax → optional top-k → optional top-p (nucleus) →
 //! multinomial. `temperature <= 0` is greedy argmax (fail-loud on empty/NaN).
@@ -15,22 +15,22 @@ pub fn sample_top_k_p(
 ) -> Result<i32, WeightError> {
     if logits.is_empty() {
         return Err(WeightError::NotBuilt(
-            "ACE-Step LM sample needs non-empty logits".into(),
+            "language model sample needs non-empty logits".into(),
         ));
     }
     if !temperature.is_finite() || temperature < 0.0 {
         return Err(WeightError::NotBuilt(format!(
-            "ACE-Step LM temperature {temperature} is invalid"
+            "language model temperature {temperature} is invalid"
         )));
     }
     if !top_p.is_finite() || top_p <= 0.0 || top_p > 1.0 {
         return Err(WeightError::NotBuilt(format!(
-            "ACE-Step LM top_p {top_p} must be in (0, 1]"
+            "language model top_p {top_p} must be in (0, 1]"
         )));
     }
     if top_k < 0 {
         return Err(WeightError::NotBuilt(format!(
-            "ACE-Step LM top_k {top_k} must be >= 0 (0 = disabled)"
+            "language model top_k {top_k} must be >= 0 (0 = disabled)"
         )));
     }
 
@@ -47,7 +47,7 @@ pub fn sample_top_k_p(
         .collect();
     if scored.is_empty() {
         return Err(WeightError::NotBuilt(
-            "ACE-Step LM logits have no finite values to sample".into(),
+            "language model logits have no finite values to sample".into(),
         ));
     }
     scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
@@ -69,7 +69,7 @@ pub fn sample_top_k_p(
     }
     if !(sum > 0.0) || !sum.is_finite() {
         return Err(WeightError::NotBuilt(
-            "ACE-Step LM softmax sum is not finite".into(),
+            "language model softmax sum is not finite".into(),
         ));
     }
     for (_, p) in scored.iter_mut() {
@@ -112,14 +112,14 @@ pub fn sample_top_k_p(
 pub fn cfg_blend(cond: &mut [f32], uncond: &[f32], scale: f32) -> Result<(), WeightError> {
     if cond.len() != uncond.len() {
         return Err(WeightError::NotBuilt(format!(
-            "ACE-Step LM CFG logit lengths {} vs {}",
+            "language model CFG logit lengths {} vs {}",
             cond.len(),
             uncond.len()
         )));
     }
     if !scale.is_finite() || scale < 0.0 {
         return Err(WeightError::NotBuilt(format!(
-            "ACE-Step LM CFG scale {scale} is invalid"
+            "language model CFG scale {scale} is invalid"
         )));
     }
     if scale <= 1.0 {
@@ -147,7 +147,7 @@ pub fn argmax(logits: &[f32]) -> Result<i32, WeightError> {
     }
     if !any {
         return Err(WeightError::NotBuilt(
-            "ACE-Step LM argmax found no finite logit".into(),
+            "language model argmax found no finite logit".into(),
         ));
     }
     Ok(best_i as i32)

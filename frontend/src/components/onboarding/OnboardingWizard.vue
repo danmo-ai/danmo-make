@@ -253,7 +253,6 @@ async function applyRecommendedDefaults() {
   if (bySlot.video) payload.default_model_video = bySlot.video;
   if (bySlot.audio) payload.default_model_audio = bySlot.audio;
   if (bySlot.llm) payload.default_model_llm = bySlot.llm;
-  if (bySlot.vlm) payload.default_model_vlm = bySlot.vlm;
   if (!Object.keys(payload).length) return;
   applyingDefaults.value = true;
   try {

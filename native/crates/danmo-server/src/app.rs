@@ -1,5 +1,6 @@
 use crate::download::{self, Downloads};
 use crate::product::{self, fail, ApiError};
+use crate::production;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::sse::{Event, Sse};
@@ -35,6 +36,7 @@ pub(crate) struct AppState {
     pub(crate) telemetry: Option<danmo_otel::Telemetry>,
     pub(crate) telemetry_error: Option<String>,
     pub(crate) otel_db: PathBuf,
+    pub(crate) llm: crate::llm::Services,
 }
 
 pub fn try_router(db: &std::path::Path, registry: &std::path::Path) -> Result<Router, String> {
@@ -76,6 +78,7 @@ pub fn try_router(db: &std::path::Path, registry: &std::path::Path) -> Result<Ro
             (None, Some(error.to_string()))
         }
     };
+    let llm = crate::llm::Services::new(registry.to_path_buf(), workspace.clone())?;
     let state = AppState {
         scheduler,
         backend,
@@ -87,6 +90,7 @@ pub fn try_router(db: &std::path::Path, registry: &std::path::Path) -> Result<Ro
         telemetry,
         telemetry_error,
         otel_db,
+        llm,
     };
     spawn_worker(state.clone());
     Ok(Router::new()
@@ -106,6 +110,7 @@ pub fn try_router(db: &std::path::Path, registry: &std::path::Path) -> Result<Ro
         .route("/api/audios/edits", post(audio_edits))
         .route("/api/audios/lm", post(audio_lm_route))
         .merge(product::routes())
+        .merge(production::routes())
         .fallback(product::spa)
         .with_state(state))
 }
@@ -1889,7 +1894,10 @@ mod tests {
         .await;
         assert_eq!(enhance.0, StatusCode::SERVICE_UNAVAILABLE, "{}", enhance.1);
         assert!(
-            enhance.1["detail"].as_str().unwrap().contains("not wired"),
+            enhance.1["detail"]
+                .as_str()
+                .unwrap()
+                .contains("not installed"),
             "{}",
             enhance.1
         );
@@ -2076,11 +2084,38 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(
-            missing.status(),
-            StatusCode::NOT_FOUND,
-            "public OpenAI proxy must stay removed"
-        );
+        assert_eq!(missing.status(), StatusCode::OK, "{missing:?}");
+        let body = missing.into_body().collect().await.unwrap().to_bytes();
+        let completion: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(completion["object"], "chat.completion");
+        assert_eq!(completion["model"], "mock-model");
+        let streaming = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/chat/completions")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        serde_json::to_vec(&json!({
+                            "model": "mock-model",
+                            "messages": [{ "role": "user", "content": "hi" }],
+                            "stream": true,
+                            "stream_options": { "include_usage": true }
+                        }))
+                        .unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(streaming.status(), StatusCode::OK);
+        let body = streaming.into_body().collect().await.unwrap().to_bytes();
+        let sse = String::from_utf8(body.to_vec()).unwrap();
+        assert!(sse.contains("chat.completion.chunk"), "{sse}");
+        assert!(sse.contains("a vivid cat portrait"), "{sse}");
+        assert!(sse.contains("total_tokens"), "{sse}");
+        assert!(sse.ends_with("data: [DONE]\n\n"), "{sse}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2957,13 +2992,21 @@ mod tests {
     }
 }
 
-fn accept(
+pub(crate) struct PreparedTask {
+    pub(crate) id: String,
+    pub(crate) kind: TaskKind,
+    pub(crate) model_id: String,
+    pub(crate) params: String,
+    pub(crate) priority: i64,
+}
+
+pub(crate) fn prepare_accept(
     state: &AppState,
     kind: TaskKind,
     model: &str,
     request: &impl serde::Serialize,
     priority: &str,
-) -> Result<Json<TaskAccepted>, (StatusCode, String)> {
+) -> Result<PreparedTask, (StatusCode, String)> {
     let catalog =
         Catalog::open(&state.registry).map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
     let entry = catalog
@@ -2983,21 +3026,37 @@ fn accept(
         "family": entry.family,
         "request": request,
     });
-    let prio = if priority == "high" { 10 } else { 100 };
+    Ok(PreparedTask {
+        id,
+        kind,
+        model_id: stored_model_id(model, &entry.id),
+        params: params.to_string(),
+        priority: if priority == "high" { 10 } else { 100 },
+    })
+}
+
+fn accept(
+    state: &AppState,
+    kind: TaskKind,
+    model: &str,
+    request: &impl serde::Serialize,
+    priority: &str,
+) -> Result<Json<TaskAccepted>, (StatusCode, String)> {
+    let prepared = prepare_accept(state, kind, model, request, priority)?;
     state
         .scheduler
         .submit(
-            &id,
-            kind.as_str(),
-            &stored_model_id(model, &entry.id),
-            &params.to_string(),
-            prio,
+            &prepared.id,
+            prepared.kind.as_str(),
+            &prepared.model_id,
+            &prepared.params,
+            prepared.priority,
         )
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     Ok(Json(TaskAccepted {
-        id,
+        id: prepared.id,
         status: "queued".into(),
-        kind: kind.as_str().into(),
+        kind: prepared.kind.as_str().into(),
     }))
 }
 
@@ -3116,7 +3175,7 @@ async fn image_upscales(
     Ok((StatusCode::ACCEPTED, accepted))
 }
 
-fn prepare_image_upscale_request(
+pub(crate) fn prepare_image_upscale_request(
     state: &AppState,
     body: Value,
 ) -> Result<ImageUpscaleRequest, ApiError> {
@@ -3141,7 +3200,7 @@ fn prepare_image_upscale_request(
     Ok(request)
 }
 
-fn prepare_image_request(
+pub(crate) fn prepare_image_request(
     state: &AppState,
     mut body: Value,
 ) -> Result<ImageGenerationRequest, ApiError> {

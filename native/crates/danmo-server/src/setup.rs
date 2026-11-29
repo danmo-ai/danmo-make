@@ -55,12 +55,6 @@ const SLOTS: &[SlotSpec] = &[
         category: "llm_models",
         action: "chat",
     },
-    SlotSpec {
-        key: "vlm",
-        media: "llm",
-        category: "vlm_models",
-        action: "describe",
-    },
 ];
 
 /// Backends this build can actually run. Registry backends are the `mlx` family;
@@ -195,7 +189,6 @@ fn preferred_ids(slot: &str, tier: &str) -> &'static [&'static str] {
         ("video", _) => &["wan-2.2-ti2v-5b"],
         ("audio", _) => &["ace-step-xl-sft"],
         ("llm", _) => &["qwen3.5-4b"],
-        ("vlm", _) => &["qwen3-vl-4b-instruct"],
         _ => &[],
     }
 }

@@ -102,11 +102,21 @@ pub fn is_ace_step_safetensors_bundle(dir: &Path) -> bool {
             }))
 }
 
+/// Layer-sharded DiT/text/VAE layout used by streamed MLX checkpoints.
+pub fn is_layer_sharded_safetensors_bundle(dir: &Path) -> bool {
+    dir.is_dir()
+        && !contains_gguf(dir)
+        && dir.join("dit/core.safetensors").is_file()
+        && dir.join("te/embed.safetensors").is_file()
+        && contains_extension(&dir.join("vae"), "safetensors")
+}
+
 /// True when the directory is a product safetensors / MLX install (any known layout).
 pub fn is_safetensors_bundle(dir: &Path) -> bool {
     is_safetensors_image_bundle(dir)
         || is_seedvr2_safetensors_bundle(dir)
         || is_ace_step_safetensors_bundle(dir)
+        || is_layer_sharded_safetensors_bundle(dir)
         || is_controlnet_safetensors_dir(dir)
 }
 

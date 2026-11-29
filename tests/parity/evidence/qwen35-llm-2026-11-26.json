@@ -1,0 +1,85 @@
+{
+  "date": "2026-11-26",
+  "model": "qwen3.5-4b",
+  "platform": "macOS Metal",
+  "runtime": {
+    "engine": "native Rust MLX",
+    "mlx": "0.32.4",
+    "mlx_c": "0.8.0",
+    "features": "metal,mlx-metal"
+  },
+  "bundles": {
+    "bf16": "models/LLM/qwen3.5-4b-bf16",
+    "q4_mixed": "models/LLM/qwen3.5-4b-bf16-q4-mixed"
+  },
+  "vision_parity": {
+    "reference": "official Hugging Face Qwen3_5VisionModel with the same BF16 weights and image processor",
+    "fixture": "256x256 RGB four-quadrant red/green/blue/white image",
+    "patch_position_max_abs": 0.03479480743408203,
+    "first_query_max_abs": 0.02628612518310547,
+    "first_sdpa_without_rope_max_abs": 0.01352497935295105,
+    "first_attention_max_abs": 0.019384384155273438,
+    "first_block_max_abs": 0.04495382308959961,
+    "final_embedding_mean_abs": 0.0868081290937317,
+    "final_embedding_max_abs": 3.192179560661316,
+    "fix": "SDPA input layout changed from [sequence, head_dim, heads] to [heads, sequence, head_dim] before attention"
+  },
+  "api_e2e": {
+    "models": [
+      "qwen3.5-4b:bf16",
+      "qwen3.5-4b:q4-mixed"
+    ],
+    "bf16_red_image": {
+      "content": "red",
+      "prompt_tokens": 93,
+      "completion_tokens": 3
+    },
+    "q4_red_image": {
+      "content": "red",
+      "prompt_tokens": 93,
+      "completion_tokens": 3
+    },
+    "q4_two_image_stream": {
+      "content": "red, green\n",
+      "finish_reason": "stop",
+      "prompt_tokens": 168,
+      "completion_tokens": 5,
+      "done_marker": true
+    },
+    "q4_blue_image_reasoning": {
+      "content": "Blue",
+      "reasoning_content_present": true,
+      "finish_reason": "stop",
+      "prompt_tokens": 91,
+      "completion_tokens": 111
+    },
+    "builtin_prompt_enhance": "passed on the formal 7800 service"
+  },
+  "browser_e2e": {
+    "url": "http://127.0.0.1:5800/#/llm_create",
+    "navigation": "语言模型 entry visible under 创作工作台",
+    "text_chat": "Reply with exactly: browser-ok returned browser-ok with collapsed reasoning",
+    "vision_chat": "uploaded red.png through the message composer and received red",
+    "conversation_ui": "single conversation list with per-row delete control"
+  },
+  "checks": {
+    "engine_check": "cargo check --manifest-path native/Cargo.toml -p danmo-engine --features mlx-metal passed",
+    "server_check": "cargo check --manifest-path native/Cargo.toml -p danmo-server --features metal,mlx-metal passed",
+    "qwen35_tests": "2 passed, 1 ignored real-weight test",
+    "assistant_tests": "4 passed, 1 ignored real-weight test",
+    "server_tests": "72 passed",
+    "format": "make lint passed",
+    "frontend": "make frontend-typecheck, make frontend-build, and make frontend-canvas-unit passed"
+  },
+  "existing_failures_not_owned_by_qwen35": [
+    "make test default non-MLX build fails because families/longcat_avatar/config.rs references danmo_mlx without the MLX dependency enabled"
+  ],
+  "gates": {
+    "metal_parity": "passed",
+    "metal_e2e": "passed",
+    "metal_performance": "pending",
+    "cuda_parity": "pending",
+    "cuda_performance": "pending",
+    "cuda_e2e": "pending"
+  }
+}

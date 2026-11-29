@@ -242,10 +242,20 @@ const statusTagType = computed(() => {
   return 'info';
 });
 
-const isTerminal = computed(() => {
-  const s = task.value?.status;
-  return s === 'completed' || s === 'failed' || s === 'cancelled';
-});
+function isTerminalStatus(status: unknown): boolean {
+  return status === 'completed' || status === 'failed' || status === 'cancelled';
+}
+
+const isTerminal = computed(() => isTerminalStatus(task.value?.status));
+
+/** Update step/progress without resurrecting a finished/failed/cancelled run as "running". */
+function patchLiveProgress(patch: Record<string, unknown>) {
+  if (isTerminalStatus(task.value?.status)) {
+    patchTask(patch);
+    return;
+  }
+  patchTask({ status: 'running', ...patch });
+}
 
 const statusLabel = computed(() => {
   const s = task.value?.status;
@@ -487,7 +497,7 @@ function applyProgressPayload(data: Record<string, unknown>) {
   }
   if (data.eta_seconds != null) patch.eta_seconds = data.eta_seconds;
   if (Object.keys(patch).length) {
-    patchTask({ status: 'running', ...patch });
+    patchLiveProgress(patch);
   }
   const msg = data.message ?? data.phase;
   if (msg != null && String(msg).trim() && !/^denoise$/i.test(String(msg).trim())) {
@@ -505,7 +515,7 @@ function ingestTrainLogLine(raw: unknown, { setMessage = true } = {}) {
     const step = Number(lossMatch[1]);
     const total = Number(lossMatch[2]);
     const loss = Number(lossMatch[3]);
-    if (total > 0 && step >= 0) patchTask({ status: 'running', step, total });
+    if (total > 0 && step >= 0) patchLiveProgress({ step, total });
     if (Number.isFinite(loss) && step > 0) {
       const next = liveLossHistory.value.filter((p) => p.step !== step);
       next.push({ step, loss });
@@ -531,7 +541,7 @@ function ingestTrainLogLine(raw: unknown, { setMessage = true } = {}) {
   if (stepMatch) {
     const step = Number(stepMatch[1]);
     const total = Number(stepMatch[2]);
-    if (total > 0 && step >= 0) patchTask({ status: 'running', step, total });
+    if (total > 0 && step >= 0) patchLiveProgress({ step, total });
   }
 }
 
@@ -685,6 +695,15 @@ async function runTrainingVlmAudit() {
   }
 }
 
+function resetLiveRunState() {
+  progressMessage.value = '';
+  liveLossHistory.value = [];
+  liveCheckpoints.value = [];
+  artifacts.value = null;
+  selectedCheckpoint.value = '';
+  lastArtifactRefresh = 0;
+}
+
 async function refreshTask() {
   const row = (await api.gen.getMediaTask(props.taskId)) as Record<string, unknown>;
   task.value = mergeProgressDetail(row);
@@ -766,10 +785,10 @@ watch(
 watch(
   () => props.taskId,
   async () => {
-    progressMessage.value = '';
+    closeStream();
+    resetLiveRunState();
     await refreshTask();
     if (!isTerminal.value) startStream();
-    else closeStream();
   }
 );
 

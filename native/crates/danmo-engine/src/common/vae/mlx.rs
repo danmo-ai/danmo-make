@@ -24,6 +24,10 @@ pub fn load_dense(
 /// Detection is by key shape, never by family id.
 pub fn load(directory: &std::path::Path, dtype: crate::weights::WeightDtype) -> Result<MlxWeights> {
     let weights = crate::weights::load_mlx_directory(directory, dtype, None)?;
+    load_from_weights(weights)
+}
+
+pub fn load_from_weights(weights: MlxWeights) -> Result<MlxWeights> {
     let weights = normalize_mflux_layout(weights)?;
     // main's quantized VAE keeps dense conv/norm params at the F32 module-init
     // dtype (slice assignment preserves it); the dense fp16 path replaces them

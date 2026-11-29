@@ -647,7 +647,10 @@ mod tests {
         let derived = dir.join("q4");
         write_bundle(&derived);
         manifest(&derived, "z-image-q4-mixed-v1", "hash");
-        assert!(version_ready(&derived), "recipe-only quantized manifest must be ready");
+        assert!(
+            version_ready(&derived),
+            "recipe-only quantized manifest must be ready"
+        );
         std::fs::write(derived.join(INSTALL_HOOK_INCOMPLETE), b"pending").unwrap();
         assert!(
             !version_ready(&derived),

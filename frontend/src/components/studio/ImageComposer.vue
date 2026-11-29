@@ -34,6 +34,15 @@
         @keydown.meta.enter.prevent="$emit('generate')"
         @keydown.ctrl.enter.prevent="$emit('generate')"
       />
+      <ImageLayoutEditor
+        v-if="currentModelConfig?.parameters?.layout_control_support"
+        v-model="layoutBoxes"
+        :reference-count="localMode === 'img2img' ? 1 + extraReferenceImages.length : 0"
+      />
+      <label v-if="localMode === 'img2img' && currentModelConfig?.parameters?.edit_match_input_size" class="image-composer__inherit-size">
+        <input v-model="inheritReferenceSize" type="checkbox" />
+        <span>{{ $t('create.inheritReferenceSize') }}</span>
+      </label>
 
       <!-- Bottom-left: Reference image -->
       <div v-if="localMode === 'img2img'" class="image-composer__ref-area">
@@ -220,6 +229,12 @@
 
     <ComposerToolbar>
       <template #actions>
+        <DqButton size="sm" type="secondary" @click="$emit('open-recipes')">
+          {{ $t('production.recipes') }}
+        </DqButton>
+        <DqButton size="sm" type="secondary" @click="$emit('open-batch')">
+          {{ $t('production.batchMode') }}
+        </DqButton>
         <DqButton
           type="primary"
           size="sm"
@@ -277,7 +292,8 @@ import {
 } from '@danqing/dq-shell';
 import { assetIdFromGalleryPath } from '@/utils/copilotHandoff';
 import { $tt } from '@/utils/i18n';
-import { extraReferenceSlotCap, formatResolutionOptionLabel } from '@/utils/registryParamSchema';
+import { extraReferenceSlotCap, formatResolutionOptionLabel, type ImageLayoutBox } from '@/utils/registryParamSchema';
+import ImageLayoutEditor from './ImageLayoutEditor.vue';
 import { appendStyleBoost } from '@/utils/styleBoost';
 
 const props = withDefaults(defineProps<{
@@ -306,6 +322,7 @@ const props = withDefaults(defineProps<{
     controlnet_strength?: number;
     lemica_mode?: string;
     teacache_mode?: string;
+    prompt_mode?: string;
     latent_refine_scale?: number;
     latent_refine_denoise?: number;
   };
@@ -313,6 +330,8 @@ const props = withDefaults(defineProps<{
   showNegativePrompt: boolean;
   referenceImage: { previewUrl: string; path: string } | null;
   extraReferenceImages?: Array<{ previewUrl: string; path: string }>;
+  layoutBoxes?: ImageLayoutBox[];
+  inheritReferenceSize?: boolean;
   controlImage?: { previewUrl: string; path: string } | null;
   /**
    * Optional mode selector. If provided, a segmented control is shown in the
@@ -340,6 +359,8 @@ const props = withDefaults(defineProps<{
   embedded: false,
   lockSize: false,
   extraReferenceImages: () => [],
+  layoutBoxes: () => [],
+  inheritReferenceSize: true,
 });
 
 const emit = defineEmits<{
@@ -351,10 +372,14 @@ const emit = defineEmits<{
   (e: 'update:params', value: typeof props.params): void;
   (e: 'update:mode', value: string): void;
   (e: 'generate'): void;
+  (e: 'open-recipes'): void;
+  (e: 'open-batch'): void;
   (e: 'pick-reference'): void;
   (e: 'remove-reference'): void;
   (e: 'pick-extra-reference'): void;
   (e: 'remove-extra-reference', index: number): void;
+  (e: 'update:layoutBoxes', value: ImageLayoutBox[]): void;
+  (e: 'update:inheritReferenceSize', value: boolean): void;
   (e: 'pick-control'): void;
   (e: 'remove-control'): void;
   (e: 'model-change', value: string): void;
@@ -369,6 +394,15 @@ const emit = defineEmits<{
 }>();
 
 const { t: $t } = useI18n();
+
+const layoutBoxes = computed({
+  get: () => props.layoutBoxes || [],
+  set: (value) => emit('update:layoutBoxes', value),
+});
+const inheritReferenceSize = computed({
+  get: () => props.inheritReferenceSize !== false,
+  set: (value) => emit('update:inheritReferenceSize', value),
+});
 
 const extraReferenceCap = computed(() => {
   const raw = props.currentModelConfig?.parameters as Record<string, unknown> | undefined;

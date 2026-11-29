@@ -10,13 +10,7 @@
 use serde_json::json;
 
 fn main() {
-    std::process::exit(match run() {
-        Ok(()) => 0,
-        Err(error) => {
-            eprintln!("[cli] error: {error}");
-            1
-        }
-    });
+    danmo_cli::finish(run());
 }
 
 fn run() -> Result<(), String> {
@@ -26,14 +20,14 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
     let host = danmo_cli::Host::new(&args)?;
-    let model = args.require("model")?;
-    let mut request = serde_json::Map::new();
-    request.insert("model".into(), json!(model));
-    request.insert("prompt".into(), json!(args.require("prompt")?));
-    request.insert(
-        "negative_prompt".into(),
-        json!(args.get("negative-prompt").unwrap_or("")),
-    );
+    let mut request = danmo_cli::request_body(&args)?;
+    let model = danmo_cli::request_model(&mut request, &args)?;
+    danmo_cli::apply_text(&mut request, &args, "prompt")?;
+    danmo_cli::require_text(&request, "prompt")?;
+    danmo_cli::apply_text(&mut request, &args, "negative-prompt")?;
+    request
+        .entry("negative_prompt")
+        .or_insert_with(|| json!(""));
     if args.has("no-pe") {
         request.insert("use_pe".into(), json!(false));
     }
@@ -41,14 +35,18 @@ fn run() -> Result<(), String> {
         &mut request,
         &args,
         &[
+            "title",
             "size",
+            "n",
             "steps",
             "guidance",
             "seed",
             "scheduler",
             "scheduler-shift",
+            "use-empirical-mu",
         ],
     )?;
+    danmo_cli::apply_image_layout_options(&mut request, &args)?;
     let loras = danmo_cli::collect_loras(&host, &args)?;
     if !loras.is_empty() {
         request.insert("adapters".into(), json!(loras));
@@ -65,12 +63,22 @@ fn run() -> Result<(), String> {
             }),
         );
     }
-    danmo_cli::run_task(&host, "image.generation", &model, json!(request))
+    danmo_cli::run_task_with_options(
+        &host,
+        "image.generation",
+        &model,
+        json!(request),
+        danmo_cli::RunOptions::from_args(&args),
+    )
 }
 
-const USAGE: &str = "danmo-generate --model ID[:version] --prompt TEXT --output FILE
-  [--negative-prompt TEXT] [--size WxH] [--steps N] [--guidance F] [--seed N]
-  [--scheduler ID] [--scheduler-shift F] [--no-pe]
+const USAGE: &str = "danmo-generate (--model ID[:version] --prompt TEXT | --request-json JSON | --request-file PATH) --output FILE
+  [--negative-prompt TEXT] [--title TEXT] [--size WxH] [--n N]
+  [--steps N] [--guidance F] [--seed N] [--scheduler ID] [--scheduler-shift F]
+  [--use-empirical-mu BOOL] [--no-pe]
+  [--boxes JSON|@PATH] [--prompt-mode upsample|caption] [--no-pup]
   [--lora ID|PATH[:WEIGHT]]... (weight 0..2, default 1.0)
   [--controlnet MODEL --control-image PATH [--controlnet-strength F]]
-  [--workspace DIR] [--registry FILE]";
+  [--request-json JSON | --request-file PATH|-] [--dry-run] [--json]
+  [--workspace DIR] [--registry FILE]
+  Request JSON matches POST /api/images/generations; explicit flags override it.";

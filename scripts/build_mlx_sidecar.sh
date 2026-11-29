@@ -8,6 +8,10 @@
 #   Windows → vulkan (+ cuda if CUDA_PATH is set)
 #
 # Override: DANQING_SIDECAR_FEATURES=mlx-cuda,metal,... (comma-separated).
+#
+# macOS layout (required for dyld):
+#   danqing-api, libmlxc.dylib, libmlx.dylib, libjaccl.dylib, mlx.metallib
+#   LC_RPATH=@loader_path on the binary and staged dylibs.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 FEATURES=()
@@ -58,12 +62,143 @@ if [[ "$OS_NAME" == Linux && "${CI:-}" == "true" ]]; then
 fi
 
 cargo build --release --manifest-path "$ROOT/native/Cargo.toml" -p danmo-server "${ARGS[@]}"
-mkdir -p "$ROOT/out/sidecar/danqing-api"
+DST="$ROOT/out/sidecar/danqing-api"
+mkdir -p "$DST"
+# Fresh stage so stale absolute-rpath dylibs cannot linger.
+rm -rf "${DST:?}/"*
 SRC="$ROOT/native/target/release/danqing-api"
 if [[ "$OS_NAME" == MINGW* || "$OS_NAME" == MSYS* || "$OS_NAME" == CYGWIN* ]]; then
-  cp "${SRC}.exe" "$ROOT/out/sidecar/danqing-api/danqing-api.exe"
+  cp "${SRC}.exe" "$DST/danqing-api.exe"
 else
-  cp "$SRC" "$ROOT/out/sidecar/danqing-api/danqing-api"
-  chmod +x "$ROOT/out/sidecar/danqing-api/danqing-api"
+  cp "$SRC" "$DST/danqing-api"
+  chmod +x "$DST/danqing-api"
 fi
-echo "sidecar: $ROOT/out/sidecar/danqing-api/ (${FEATURES[*]:-none})"
+
+needs_mlx_runtime=0
+for f in "${FEATURES[@]:-}"; do
+  case "$f" in
+    mlx|mlx-metal|mlx-cuda) needs_mlx_runtime=1 ;;
+  esac
+done
+
+find_newest() {
+  # $1 = find path root, $2 = relative glob under -path
+  local root="$1"
+  local pattern="$2"
+  find "$root" -path "$pattern" -type f 2>/dev/null \
+    | awk '{ cmd="stat -f %m "$0" 2>/dev/null || stat -c %Y "$0" 2>/dev/null"; cmd | getline t; close(cmd); print t, $0 }' \
+    | sort -nr \
+    | head -1 \
+    | awk '{ $1=""; sub(/^ /,""); print }'
+}
+
+stage_macos_mlx_runtime() {
+  local bin="$DST/danqing-api"
+  local lib_file metal_file lib_dir metal_dir
+  lib_file="$(find_newest "$ROOT/native/target/release/build" '*/danmo-mlx-sys-*/out/lib/libmlxc.dylib')"
+  if [[ -z "$lib_file" || ! -f "$lib_file" ]]; then
+    echo "ERROR: libmlxc.dylib not found under native/target/release/build/danmo-mlx-sys-*/out/lib" >&2
+    echo "       Rebuild with metal,mlx-metal (got features: ${FEATURES[*]:-none})" >&2
+    exit 1
+  fi
+  lib_dir="$(dirname "$lib_file")"
+  metal_file="$(find_newest "$ROOT/native/target/release/build" '*/danmo-mlx-sys-*/out/metal/mlx.metallib')"
+  if [[ -z "$metal_file" || ! -f "$metal_file" ]]; then
+    echo "ERROR: mlx.metallib not found under native/target/release/build/danmo-mlx-sys-*/out/metal" >&2
+    exit 1
+  fi
+  metal_dir="$(dirname "$metal_file")"
+
+  local required=(libmlxc.dylib libmlx.dylib libjaccl.dylib)
+  local name
+  for name in "${required[@]}"; do
+    if [[ ! -f "$lib_dir/$name" ]]; then
+      echo "ERROR: missing MLX runtime library: $lib_dir/$name" >&2
+      exit 1
+    fi
+    cp "$lib_dir/$name" "$DST/$name"
+    chmod 755 "$DST/$name"
+  done
+  cp "$metal_file" "$DST/mlx.metallib"
+
+  # Rewrite absolute build-dir rpaths to @loader_path so the bundle is relocatable.
+  local mach
+  for mach in "$bin" "$DST"/libmlxc.dylib "$DST"/libmlx.dylib "$DST"/libjaccl.dylib; do
+    while IFS= read -r old; do
+      [[ -n "$old" ]] || continue
+      install_name_tool -delete_rpath "$old" "$mach" 2>/dev/null || true
+    done < <(otool -l "$mach" 2>/dev/null | awk '/cmd LC_RPATH/{c=1} c&&/path /{print $2; c=0}')
+    install_name_tool -add_rpath "@loader_path" "$mach" 2>/dev/null || true
+  done
+
+  # Fail loud if the binary still cannot resolve libmlxc via @rpath.
+  if ! otool -L "$bin" | grep -q '@rpath/libmlxc.dylib'; then
+    echo "ERROR: $bin does not link @rpath/libmlxc.dylib (unexpected linkage)" >&2
+    otool -L "$bin" >&2 || true
+    exit 1
+  fi
+  if ! otool -l "$bin" | grep -A2 'LC_RPATH' | grep -q '@loader_path'; then
+    echo "ERROR: $bin missing LC_RPATH @loader_path after install_name_tool" >&2
+    otool -l "$bin" | grep -A2 'LC_RPATH' >&2 || true
+    exit 1
+  fi
+
+  # Ad-hoc sign after Mach-O header edits (required on Apple Silicon).
+  for mach in "$bin" "$DST"/*.dylib; do
+    [[ -f "$mach" ]] || continue
+    codesign -s - --force "$mach" >/dev/null 2>&1 || true
+  done
+
+  echo "MLX runtime staged from:"
+  echo "  lib:   $lib_dir"
+  echo "  metal: $metal_dir"
+  echo "  files: libmlxc.dylib libmlx.dylib libjaccl.dylib mlx.metallib (+ @loader_path rpath)"
+}
+
+stage_linux_mlx_runtime() {
+  local bin="$DST/danqing-api"
+  local lib_file lib_dir name
+  lib_file="$(find_newest "$ROOT/native/target/release/build" '*/danmo-mlx-sys-*/out/lib/libmlxc.so')"
+  if [[ -z "$lib_file" || ! -f "$lib_file" ]]; then
+    # Some builds may use libmlxc.so.0 naming — accept any libmlxc*.
+    lib_file="$(find_newest "$ROOT/native/target/release/build" '*/danmo-mlx-sys-*/out/lib/libmlxc.so*')"
+  fi
+  if [[ -z "$lib_file" || ! -f "$lib_file" ]]; then
+    echo "ERROR: libmlxc.so not found under native/target/release/build/danmo-mlx-sys-*/out/lib" >&2
+    exit 1
+  fi
+  lib_dir="$(dirname "$lib_file")"
+  shopt -s nullglob
+  local libs=("$lib_dir"/libmlx*.so* "$lib_dir"/libjaccl*.so*)
+  shopt -u nullglob
+  if [[ ${#libs[@]} -eq 0 ]]; then
+    echo "ERROR: no MLX shared libraries in $lib_dir" >&2
+    exit 1
+  fi
+  for name in "${libs[@]}"; do
+    cp -a "$name" "$DST/"
+  done
+  if command -v patchelf >/dev/null 2>&1; then
+    patchelf --set-rpath '$ORIGIN' "$bin"
+    for name in "$DST"/libmlx*.so* "$DST"/libjaccl*.so*; do
+      [[ -e "$name" ]] || continue
+      patchelf --set-rpath '$ORIGIN' "$name" 2>/dev/null || true
+    done
+  else
+    echo "WARNING: patchelf not found — ensure DT_RUNPATH includes \$ORIGIN for packaged libs" >&2
+  fi
+  echo "MLX runtime staged from $lib_dir ($(ls "$DST"/libmlx* "$DST"/libjaccl* 2>/dev/null | wc -l | tr -d ' ') libs)"
+}
+
+if [[ "$needs_mlx_runtime" -eq 1 ]]; then
+  case "$OS_NAME" in
+    Darwin)
+      stage_macos_mlx_runtime
+      ;;
+    Linux)
+      stage_linux_mlx_runtime
+      ;;
+  esac
+fi
+
+echo "sidecar: $DST/ (${FEATURES[*]:-none})"

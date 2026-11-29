@@ -273,6 +273,7 @@ impl DitImageSession for MlxSession {
         self: Box<Self>,
         _ctx: &GgmlContext,
         latents: &[f32],
+        _exec: &ExecutionContext,
     ) -> Result<DitDecode, EngineError> {
         let vae_key = cache_key(&self.bundle.join("vae")).map_err(from_mlx)?;
         let width = self.width;
@@ -691,12 +692,11 @@ pub(crate) fn denoise(
             stream,
         )?;
         let velocity = if apply_cfg {
-            let neg_grid = neg_grid.ok_or_else(|| {
-                Error::new("Z-Image denoise", "CFG negative grid is missing")
-            })?;
-            let neg_caption = neg_caption_cache.as_ref().ok_or_else(|| {
-                Error::new("Z-Image denoise", "CFG negative caption is missing")
-            })?;
+            let neg_grid = neg_grid
+                .ok_or_else(|| Error::new("Z-Image denoise", "CFG negative grid is missing"))?;
+            let neg_caption = neg_caption_cache
+                .as_ref()
+                .ok_or_else(|| Error::new("Z-Image denoise", "CFG negative caption is missing"))?;
             let neg_key = neg_compiled_key.as_ref().ok_or_else(|| {
                 Error::new("Z-Image denoise", "CFG negative compiled key is missing")
             })?;
@@ -1265,7 +1265,8 @@ mod tests {
             Err(error) => error,
         };
         assert!(
-            err.to_string().contains("negative prompt requires guidance > 0"),
+            err.to_string()
+                .contains("negative prompt requires guidance > 0"),
             "{err}"
         );
         let _ = std::fs::remove_dir_all(&bundle);
@@ -1404,7 +1405,13 @@ mod tests {
             latents.iter().any(|value| value.abs() > 1e-4),
             "latent is empty"
         );
-        let decoded = Box::new(session).decode(&ctx, &latents).unwrap();
+        let decoded = Box::new(session)
+            .decode(
+                &ctx,
+                &latents,
+                &ExecutionContext::new("decode-test", Arc::new(NoopObserver)),
+            )
+            .unwrap();
         if let Some(parent) = output.parent() {
             std::fs::create_dir_all(parent).unwrap();
         }

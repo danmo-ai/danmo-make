@@ -436,6 +436,8 @@ mod tests {
             seed: Some(1),
             scheduler: None,
             adapters: Vec::new(),
+            layout_boxes: Vec::new(),
+            prompt_mode: Default::default(),
             metadata: json!({}),
             preview: true,
             priority: "normal".into(),

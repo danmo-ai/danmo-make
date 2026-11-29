@@ -11,8 +11,8 @@ pub struct FlowMatchTrainSchedule {
 }
 
 impl FlowMatchTrainSchedule {
-    /// `num_steps` discrete sigmas with static shift (DiffSynth Z-Image default shift=3).
-    pub fn z_image(num_steps: usize, shift: f32) -> Self {
+    /// `num_steps` discrete sigmas with the checkpoint's static shift.
+    pub fn shifted(num_steps: usize, shift: f32) -> Self {
         let n = num_steps.max(1);
         let mut sigmas = Vec::with_capacity(n);
         for i in 0..n {
@@ -26,6 +26,10 @@ impl FlowMatchTrainSchedule {
             weights,
             shift,
         }
+    }
+
+    pub fn z_image(num_steps: usize, shift: f32) -> Self {
+        Self::shifted(num_steps, shift)
     }
 }
 
@@ -103,10 +107,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn z_image_schedule_shift3_is_monotonic_decreasing() {
-        let sched = FlowMatchTrainSchedule::z_image(1000, 3.0);
-        assert_eq!(sched.sigmas.len(), 1000);
-        assert!(sched.sigmas[0] > sched.sigmas[999]);
-        assert!(sched.weights.iter().all(|w| w.is_finite() && *w > 0.0));
+    fn shifted_schedule_is_monotonic_decreasing() {
+        for shift in [3.0, 4.0] {
+            let sched = FlowMatchTrainSchedule::shifted(1000, shift);
+            assert_eq!(sched.sigmas.len(), 1000);
+            assert!(sched.sigmas[0] > sched.sigmas[999]);
+            assert!(sched.weights.iter().all(|w| w.is_finite() && *w > 0.0));
+        }
+        let sched = FlowMatchTrainSchedule::shifted(4, 4.0);
+        let expected = [0.9999, 0.9230769, 0.8, 0.5714286];
+        for (actual, expected) in sched.sigmas.into_iter().zip(expected) {
+            assert!((actual - expected).abs() < 1e-6);
+        }
     }
 }

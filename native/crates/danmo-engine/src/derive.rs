@@ -450,7 +450,10 @@ mod tests {
             Box::new(|_message: &str| {}),
         )
         .unwrap();
-        assert!(report.quantized > 0, "empty leftover must rebuild: {report:?}");
+        assert!(
+            report.quantized > 0,
+            "empty leftover must rebuild: {report:?}"
+        );
         assert!(target.join("bundle.manifest.json").is_file());
         let _ = std::fs::remove_dir_all(&root);
     }

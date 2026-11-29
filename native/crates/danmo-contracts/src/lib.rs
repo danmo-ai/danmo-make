@@ -61,6 +61,29 @@ impl TaskKind {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImagePromptMode {
+    #[default]
+    Upsample,
+    Caption,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ImageLayoutBox {
+    pub id: String,
+    #[serde(default)]
+    pub desc: String,
+    #[serde(default)]
+    pub bbox: Option<[f32; 4]>,
+    #[serde(default, rename = "from")]
+    pub from: Option<String>,
+    #[serde(default)]
+    pub src_bbox: Option<[f32; 4]>,
+    #[serde(default)]
+    pub tgt_bbox: Option<[f32; 4]>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ImageGenerationRequest {
     pub model: String,
@@ -84,6 +107,10 @@ pub struct ImageGenerationRequest {
     pub use_pe: Option<bool>,
     #[serde(default)]
     pub adapters: Vec<ImageAdapter>,
+    #[serde(default)]
+    pub layout_boxes: Vec<ImageLayoutBox>,
+    #[serde(default)]
+    pub prompt_mode: ImagePromptMode,
     #[serde(default)]
     pub structural_guide: Option<StructuralGuide>,
     /// Product / canvas lineage (`parent_asset_id`, `relation_type`, …).
@@ -172,6 +199,10 @@ pub struct ImageEditRequest {
     pub scheduler: Option<String>,
     #[serde(default)]
     pub adapters: Vec<ImageAdapter>,
+    #[serde(default)]
+    pub layout_boxes: Vec<ImageLayoutBox>,
+    #[serde(default)]
+    pub prompt_mode: ImagePromptMode,
     #[serde(default)]
     pub metadata: Value,
     /// Mid-denoise step thumbnails. Omitted stays on.
@@ -637,7 +668,7 @@ pub struct LoraInferenceRecipe {
     pub lora_weight_range: Option<[f32; 2]>,
 }
 
-/// DiffSynth-aligned LoRA training submit body (v1: Z-Image / Turbo).
+/// DiffSynth-aligned LoRA training submit body (Z-Image / Turbo and ERNIE-Image SFT).
 ///
 /// Knobs come from the named `preset` only. Unified caption is the dataset
 /// `default_prompt` (loaded server-side); clients must not send overrides.
@@ -740,7 +771,7 @@ pub fn z_image_lora_module_keys() -> Vec<String> {
         .collect()
 }
 
-/// Built-in presets for Z-Image / Turbo (DiffSynth Scheme 4 default).
+/// Built-in DiffSynth-aligned presets for Z-Image / Turbo and ERNIE-Image SFT.
 pub fn resolve_lora_train_preset(
     preset: &str,
     base_model: &str,
@@ -749,6 +780,35 @@ pub fn resolve_lora_train_preset(
     let key = preset.trim().to_ascii_lowercase();
     let modules = z_image_lora_module_keys();
     match (mid, key.as_str()) {
+        ("ernie-image", "ernie-sft" | "sft" | "standard" | "") => Ok(LoraTrainPreset {
+            id: "ernie-sft".into(),
+            // DiffSynth repeats each source image 50 times and runs 5 epochs.
+            iterations: 250,
+            lora_rank: 32,
+            lora_blocks: -1,
+            learning_rate: 1e-4,
+            grad_accumulate: 1,
+            resolution: [1024, 1024],
+            progress_every: 250,
+            checkpoint_every: 250,
+            lora_module_keys: ["to_q", "to_k", "to_v", "to_out.0"]
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+            caption_dropout: 0.0,
+            train_sigma_shift: 4.0,
+            sigma_bias: "discrete".into(),
+            inference: LoraInferenceRecipe {
+                scheme: "sft".into(),
+                model: "ernie-image".into(),
+                steps: 50,
+                guidance: 4.0,
+                lora_weight: 1.0,
+                scheduler: "flow_match_euler_discrete".into(),
+                extra_adapters: Vec::new(),
+                lora_weight_range: None,
+            },
+        }),
         ("z-image-turbo", "turbo-sft" | "sft" | "standard" | "") => Ok(LoraTrainPreset {
             id: "turbo-sft".into(),
             iterations: 2500,
@@ -829,7 +889,7 @@ pub fn resolve_lora_train_preset(
         }),
         _ => Err(format!(
             "unknown training preset {preset:?} for base model {mid:?}; \
-             choose turbo-sft|turbo-diff|base-face"
+             choose ernie-sft (ERNIE-Image SFT only) or turbo-sft|turbo-diff|base-face (Z-Image)"
         )),
     }
 }
@@ -851,6 +911,50 @@ pub fn merge_lora_train_request(
             "inference model {:?} must equal training base {mid:?}",
             preset.inference.model
         ));
+    }
+    Ok(preset)
+}
+
+pub fn effective_lora_train_preset(
+    request: &LoraTrainingRequest,
+    mut preset: LoraTrainPreset,
+    image_count: usize,
+) -> Result<LoraTrainPreset, String> {
+    if preset.id != "ernie-sft" {
+        return Ok(preset);
+    }
+    if image_count == 0 {
+        return Err("training dataset is empty".into());
+    }
+    let count = u32::try_from(image_count).map_err(|_| "training dataset has too many images")?;
+    let epoch_steps = 50u32
+        .checked_mul(count)
+        .ok_or_else(|| "training epoch length overflow".to_string())?;
+    preset.iterations = epoch_steps
+        .checked_mul(5)
+        .ok_or_else(|| "training iteration count overflow".to_string())?;
+    preset.checkpoint_every = epoch_steps;
+    preset.progress_every = epoch_steps;
+    for (key, maximum) in [
+        ("iterations", 100_000),
+        ("checkpoint_every", 100_000),
+        ("progress_every", 100_000),
+    ] {
+        let Some(value) = request.metadata.get(key) else {
+            continue;
+        };
+        let value = value
+            .as_u64()
+            .ok_or_else(|| format!("metadata.{key} must be an integer"))?;
+        if value == 0 || value > maximum {
+            return Err(format!("metadata.{key} {value} is outside 1..={maximum}"));
+        }
+        match key {
+            "iterations" => preset.iterations = value as u32,
+            "checkpoint_every" => preset.checkpoint_every = value as u32,
+            "progress_every" => preset.progress_every = value as u32,
+            _ => unreachable!(),
+        }
     }
     Ok(preset)
 }
@@ -928,6 +1032,58 @@ mod tests {
         assert_eq!(req.key_scale, "A minor");
         assert_eq!(req.time_signature, "4");
         assert_eq!(req.lm_expansion, "off");
+    }
+
+    #[test]
+    fn ernie_sft_matches_the_official_diffsynth_recipe() {
+        let preset = resolve_lora_train_preset("standard", "ernie-image:bf16").unwrap();
+        assert_eq!(preset.id, "ernie-sft");
+        assert_eq!(preset.iterations, 250);
+        assert_eq!(preset.lora_rank, 32);
+        assert_eq!(preset.learning_rate, 1e-4);
+        assert_eq!(preset.train_sigma_shift, 4.0);
+        assert_eq!(preset.caption_dropout, 0.0);
+        assert_eq!(
+            preset.lora_module_keys,
+            ["to_q", "to_k", "to_v", "to_out.0"]
+        );
+        assert_eq!(preset.inference.steps, 50);
+        assert_eq!(preset.inference.guidance, 4.0);
+        assert!(resolve_lora_train_preset("ernie-sft", "ernie-image-turbo").is_err());
+    }
+
+    #[test]
+    fn ernie_effective_preset_scales_by_dataset_and_honors_dev_overrides() {
+        let request = LoraTrainingRequest {
+            base_model: "ernie-image:bf16".into(),
+            dataset_id: "ds".into(),
+            preset: "ernie-sft".into(),
+            output_name: String::new(),
+            auto_register: false,
+            priority: "normal".into(),
+            seed: Some(42),
+            face_crop: Some("off".into()),
+            resume_task_id: String::new(),
+            resume_checkpoint: String::new(),
+            metadata: Value::Null,
+        };
+        let preset = resolve_lora_train_preset("ernie-sft", &request.base_model).unwrap();
+        let effective = effective_lora_train_preset(&request, preset.clone(), 3).unwrap();
+        assert_eq!(effective.iterations, 750);
+        assert_eq!(effective.checkpoint_every, 150);
+        assert_eq!(effective.progress_every, 150);
+        let mut request = request;
+        request.metadata = serde_json::json!({
+            "iterations": 6,
+            "checkpoint_every": 3,
+            "progress_every": 100
+        });
+        let effective = effective_lora_train_preset(&request, preset.clone(), 3).unwrap();
+        assert_eq!(effective.iterations, 6);
+        assert_eq!(effective.checkpoint_every, 3);
+        assert_eq!(effective.progress_every, 100);
+        request.metadata = serde_json::json!({ "iterations": 0 });
+        assert!(effective_lora_train_preset(&request, preset, 3).is_err());
     }
 
     #[test]

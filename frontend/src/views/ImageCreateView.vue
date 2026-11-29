@@ -86,6 +86,9 @@
         @use-as-control="onCanvasUseAsControl"
         @card-action="onCardAction"
         @download="downloadItem"
+        @production-action="onCanvasProductionAction"
+        @delete="onDeleteAsset"
+        @batch-delete="onBatchDeleteAssets"
         @toggle-grid-view="onBackToStripList"
         @node-selected="onCanvasNodeSelected"
         @session-ready="onCanvasSessionReady"
@@ -121,6 +124,8 @@
         :show-negative-prompt="!!currentModelConfig?.parameters?.negative_prompt_support"
         :reference-image="referenceImage"
         :extra-reference-images="extraReferenceImages"
+        v-model:layout-boxes="layoutBoxes"
+        v-model:inherit-reference-size="inheritReferenceSize"
         :control-image="controlImage"
         :mode="imageMode"
         :mode-options="[]"
@@ -130,6 +135,8 @@
         :control-net-runtime-available="controlNetHostRuntimeAvailable"
         @update:mode="onModeChange"
         @generate="onComposerSubmit"
+        @open-recipes="recipeDialogOpen = true"
+        @open-batch="batchPlannerOpen = true"
         @pick-reference="openAssetPicker('reference')"
         @remove-reference="removeReferenceImage"
         @pick-extra-reference="openAssetPicker('extra_reference')"
@@ -169,7 +176,38 @@
     media="image"
     :transfer-targets="previewTransferTargets"
     @transfer="onPreviewTransfer"
+    @delete="onDeleteAsset"
+    @reuse="reuseImageRequest"
   />
+
+  <ImageRecipeManager
+    v-model:open="recipeDialogOpen"
+    :recipes="generationRecipes"
+    :saving="recipeSaving"
+    :current-name="currentRecipeName"
+    @save="saveGenerationRecipe"
+    @load="applyGenerationRecipe"
+    @delete="deleteGenerationRecipe"
+  />
+  <ImageBatchPlanner
+    v-model:open="batchPlannerOpen"
+    :initial-prompt="params.prompt"
+    :initial-title="params.title"
+    :initial-count="batchCount"
+    :initial-seed="params.seed"
+    :submitting="queueSubmitting"
+    @submit="submitImageBatch"
+  />
+  <ImageCompareDialog v-model:open="productionCompareOpen" :items="productionCompareItems" />
+  <DqDialog v-model:open="batchUpscaleOpen" :title="$t('production.batchUpscale')" width="520px">
+    <div class="studio-upscale-panel">
+      <ModelSelect v-model="upscaleModelVersion" :options="upscaleModelOptions" />
+      <CreateUpscaleParams v-model="upscaleParams" media="image" />
+      <DqButton type="primary" block :disabled="queueSubmitting" @click="submitCanvasBatchUpscale">
+        {{ $t('production.batchUpscale') }} ×{{ batchUpscaleItems.length }}
+      </DqButton>
+    </div>
+  </DqDialog>
 
   <DqDialog
     v-model:open="stripRenameOpen"
@@ -273,7 +311,7 @@
 import { ref, reactive, computed, watch, onMounted, onUnmounted, inject, nextTick, unref } from 'vue';
 import type { Ref } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
-import { toast } from '@/utils/feedback';
+import { confirm, toast } from '@/utils/feedback';
 import { api, taskIdFromSubmitResponse } from '@/utils/api';
 import { $tt, $mn, $md, $mvn, $pn } from '@/utils/i18n';
 import { DQ_STORAGE, getItem, setItem } from '@/utils/storage';
@@ -282,7 +320,7 @@ import { usePromptApplyOffer } from '@/composables/usePromptApplyOffer';
 import { useTasksStore } from '@/stores/tasks';
 import { useRegistryStore } from '@/stores/registry';
 import type { SystemInfo, GalleryItem, Task } from '@/types';
-import { applyDefaults, buildResolutionSizeOptions, extraReferenceSlotCap, hasDeviation, hasRegistryParam, parseSizeValue, pickResolutionForModel, referenceImageSlotCap, schedulerForModel, strengthDefaultFromRegistry, strengthToSourceFidelity } from '@/utils/registryParamSchema';
+import { applyDefaults, buildResolutionSizeOptions, extraReferenceSlotCap, hasDeviation, hasRegistryParam, img2imgUsesStrength, parseSizeValue, pickResolutionForModel, referenceImageSlotCap, schedulerForModel, strengthDefaultFromRegistry, strengthToSourceFidelity, type ImageLayoutBox } from '@/utils/registryParamSchema';
 import { getImageSizeForModel, migrateLegacyImageLastSize, setImageSizeForModel } from '@/utils/imageSizeStorage';
 
 import { warnIfRiskyMemory } from '@/composables/memoryHint';
@@ -303,13 +341,21 @@ import { applyModelVersionFilters } from '@/utils/modelPickerFilters';
 import { compareModelPickerRows } from '@/utils/modelPickerSort';
 import { pickDefaultVersionKey } from '@/utils/defaultModelSettings';
 import { dismissSuccessorHint, isSuccessorHintDismissed } from '@/utils/modelSuccessor';
-import { ACTIVE_COMPOSER_TASK_STATUSES, splitComposerPromptLines } from '@/utils/composerQueue';
+import { ACTIVE_COMPOSER_TASK_STATUSES } from '@/utils/composerQueue';
 import { seedForSubmit } from '@/utils/seed';
+import {
+  buildImageGenerationRecipe,
+  composerParamsFromRequest,
+  validateImageRecipe,
+} from '@/utils/imageRecipe';
 // Studio components
 import { Refresh, Search } from '@danqing/dq-shell';
 import StudioLayout from '@/components/studio/StudioLayout.vue';
 import StudioCanvasStripList from '@/components/studio/StudioCanvasStripList.vue';
 import ImageComposer from '@/components/studio/ImageComposer.vue';
+import ImageRecipeManager from '@/components/studio/ImageRecipeManager.vue';
+import ImageBatchPlanner from '@/components/studio/ImageBatchPlanner.vue';
+import ImageCompareDialog from '@/components/studio/ImageCompareDialog.vue';
 import ModelSelect from '@/components/model/ModelSelect.vue';
 import { modelSelectOption } from '@/utils/modelSelectOption';
 import StudioComposerHost from '@/components/studio/StudioComposerHost.vue';
@@ -328,8 +374,10 @@ import {
   maybeShowCanvasWorkspaceHint,
 } from '@/utils/canvasWorkspaceHint';
 import { galleryStubForAssetPath, previewUrlForGalleryItem } from '@/utils/canvasAssets';
+import { downloadBlob } from '@/utils/canvasExport';
 import { CANVAS_OVERLAY_KINDS } from '@/utils/canvasOverlays';
 import { useStudioGallery } from '@/composables/useStudioGallery';
+import { purgeDeletedAssetPaths } from '@/composables/useCanvasStripIa';
 import { isStructuralComposerControlNet } from '@/utils/composerModelFilter';
 import {
   appendZImageEnhancementFields,
@@ -405,6 +453,7 @@ const params = reactive<Record<string, unknown>>({
   controlnet: '',
   controlnet_strength: 0.8,
   scheduler: 'flow_match_euler_discrete',
+  prompt_mode: 'upsample',
   upscale_scale: 2,
   upscale_denoise: 0.3,
   upscale_tile: 1024,
@@ -415,6 +464,15 @@ const params = reactive<Record<string, unknown>>({
 const selectedModelVersion = ref('');
 const selectedSize = ref('1024x1024');
 const batchCount = ref(1);
+const recipeDialogOpen = ref(false);
+const batchPlannerOpen = ref(false);
+const generationRecipes = ref<Record<string, import('@/types').ImageGenerationRecipe>>({});
+const recipeSaving = ref(false);
+const currentRecipeName = ref('');
+const productionCompareOpen = ref(false);
+const productionCompareItems = ref<GalleryItem[]>([]);
+const batchUpscaleOpen = ref(false);
+const batchUpscaleItems = ref<GalleryItem[]>([]);
 const generating = ref(false);
 const queueSubmitting = ref(false);
 const infiniteCanvasRef = ref<InstanceType<typeof InfiniteCanvas> | null>(null);
@@ -475,6 +533,8 @@ function openTextGenComposer() {
   imageMode.value = 'text2img';
   referenceImage.value = null;
   extraReferenceImages.value = [];
+  layoutBoxes.value = [];
+  inheritReferenceSize.value = true;
   controlImage.value = null;
   imageCanvas.setControlOverlay(null);
   imageCanvas.clearOverlay('reference');
@@ -936,6 +996,9 @@ function persistComposerSnapshot() {
     mode: imageMode.value,
     reference_path: referenceImage.value?.path || undefined,
     reference_image_paths: extraReferenceImages.value.map((img) => img.path),
+    layout_boxes: JSON.stringify(layoutBoxes.value),
+    inherit_reference_size: inheritReferenceSize.value,
+    prompt_mode: String(params.prompt_mode || 'upsample'),
     control_path: controlImage.value?.path || undefined,
     controlnet: params.controlnet ? String(params.controlnet) : undefined,
     controlnet_strength:
@@ -1045,6 +1108,9 @@ function onCanvasComposerRestore(snapshot: {
   mode?: string;
   reference_path?: string;
   reference_image_paths?: string[];
+  layout_boxes?: string;
+  inherit_reference_size?: boolean;
+  prompt_mode?: string;
   control_path?: string;
   controlnet?: string;
   controlnet_strength?: string;
@@ -1090,6 +1156,15 @@ function onCanvasComposerRestore(snapshot: {
   } else {
     extraReferenceImages.value = [];
   }
+  if (snapshot.layout_boxes) {
+    try {
+      layoutBoxes.value = JSON.parse(snapshot.layout_boxes) as ImageLayoutBox[];
+    } catch {
+      layoutBoxes.value = [];
+    }
+  }
+  inheritReferenceSize.value = snapshot.inherit_reference_size !== false;
+  if (snapshot.prompt_mode) params.prompt_mode = snapshot.prompt_mode;
   if (snapshot.control_path) {
     controlImage.value = bindComposerImageFromOverlayPath(snapshot.control_path);
   }
@@ -1153,6 +1228,8 @@ function shouldAutoAddToCanvas(): boolean {
 
 const referenceImage = ref<{ previewUrl: string; path: string; assetId?: string } | null>(null);
 const extraReferenceImages = ref<Array<{ previewUrl: string; path: string; assetId?: string }>>([]);
+const layoutBoxes = ref<ImageLayoutBox[]>([]);
+const inheritReferenceSize = ref(true);
 const controlImage = ref<{ previewUrl: string; path: string; assetId?: string } | null>(null);
 
 /** Drawer title: instruction-edit when a reference image is bound. */
@@ -1537,9 +1614,57 @@ const {
   toggleSelectionMode,
   selectAllLoaded,
   deleteItem,
+  deleteItems,
   batchDeleteSelected,
   clearSelection,
 } = useStudioGallery('image');
+
+async function afterAssetsDeleted(paths: string[]) {
+  infiniteCanvasRef.value?.purgeDeletedAssets?.(paths);
+  await purgeDeletedAssetPaths({
+    paths,
+    store: imageCanvas,
+    sessionAssetIdsBySession,
+    stripPreviewOverride,
+    previewVisible,
+    selectedIndex: selectedImageIndex,
+    rebuildSessionAssetIndex,
+  });
+  if (previewVisible.value && !previewItems.value.length) {
+    previewVisible.value = false;
+  } else if (previewVisible.value && previewItems.value.length) {
+    selectedImageIndex.value = Math.min(
+      selectedImageIndex.value,
+      previewItems.value.length - 1,
+    );
+  }
+}
+
+/** Close preview before confirm so sibling modals don't fight over stacking / aria-hidden. */
+async function runDeleteWithPreviewYield(paths: string[], run: () => Promise<boolean>) {
+  const wasOpen = previewVisible.value;
+  if (wasOpen) {
+    previewVisible.value = false;
+    await nextTick();
+  }
+  const ok = await run();
+  if (!ok) {
+    if (wasOpen) previewVisible.value = true;
+    return;
+  }
+  await afterAssetsDeleted(paths);
+}
+
+async function onDeleteAsset(item: GalleryItem) {
+  await runDeleteWithPreviewYield([item.path], () => deleteItem(item));
+}
+
+async function onBatchDeleteAssets(items: GalleryItem[]) {
+  await runDeleteWithPreviewYield(
+    items.map((it) => it.path),
+    () => deleteItems(items),
+  );
+}
 
 function batchTrainLoraSelected() {
   const selected = galleryItems.value.filter((item) => selectedPaths.value.has(item.path));
@@ -1576,6 +1701,8 @@ async function addGalleryItemToCanvas(
 
 watch(() => params.model, (modelKey) => {
   if (modelKey) loadCompatibleAdapters(String(modelKey));
+  if (!currentModelConfig.value?.parameters?.layout_control_support) layoutBoxes.value = [];
+  inheritReferenceSize.value = true;
 });
 
 watch(() => params.lora, () => {
@@ -2076,7 +2203,142 @@ const loadPresets = async () => {
 };
 
 /* ------------------------------------------------------------------ */
-/*  Generation logic (simplified: text-to-image + image-to-image)      */
+/*  Generation recipes                                                 */
+/* ------------------------------------------------------------------ */
+
+async function loadGenerationRecipes() {
+  try {
+    generationRecipes.value = await api.settings.getGenerationRecipes();
+  } catch (e) {
+    toast.error($tt('studio.error', { msg: (e as Error).message || String(e) }));
+  }
+}
+
+async function saveGenerationRecipe({ name, includePrompt }: { name: string; includePrompt: boolean }) {
+  if (recipeSaving.value) return;
+  recipeSaving.value = true;
+  try {
+    const recipe = buildImageGenerationRecipe({
+      model: String(params.model || ''),
+      version: String(params.version || ''),
+      params,
+      title: String(params.title || ''),
+      prompt: String(params.prompt || ''),
+      includePrompt,
+      batchCount: batchCount.value,
+    });
+    generationRecipes.value = await api.settings.saveGenerationRecipe(name, recipe);
+    currentRecipeName.value = name;
+    toast.success($tt('production.recipeSaved'));
+  } catch (e) {
+    toast.error($tt('studio.error', { msg: (e as Error).message || String(e) }));
+  } finally {
+    recipeSaving.value = false;
+  }
+}
+
+async function applyGenerationRecipe(name: string) {
+  const recipe = generationRecipes.value[name];
+  if (!recipe) return;
+  const modelVersions = filteredModelPickerVersions.value.map((row) => `${row.modelKey}|${row.versionKey}`);
+  const initialMissing = validateImageRecipe(recipe, { modelVersions });
+  if (initialMissing.length) {
+    toast.error($tt('production.recipeMissing', { items: initialMissing.join(', ') }));
+    return;
+  }
+  params.model = recipe.model;
+  params.version = recipe.version || '';
+  selectedModelVersion.value = `${recipe.model}|${recipe.version || ''}`;
+  await loadCompatibleAdapters(recipe.model);
+  const missing = validateImageRecipe(recipe, {
+    modelVersions,
+    loras: compatibleLoras.value.map((row) => String(row.id || '')),
+    controlNets: compatibleControlNets.value.map((row) => String(row.key || '')),
+  });
+  if (missing.length) {
+    toast.error($tt('production.recipeMissing', { items: missing.join(', ') }));
+    return;
+  }
+  Object.assign(params, recipe.params);
+  if (recipe.title != null) params.title = recipe.title;
+  if (recipe.prompt != null) params.prompt = recipe.prompt;
+  batchCount.value = Math.min(4, Math.max(1, Number(recipe.batch_count) || 1));
+  selectedSize.value = `${params.width}x${params.height}`;
+  currentRecipeName.value = name;
+  syncImageLoraSelection();
+  recipeDialogOpen.value = false;
+  persistComposerSnapshot();
+  toast.success($tt('production.recipeLoaded', { name }));
+}
+
+async function deleteGenerationRecipe(name: string) {
+  try {
+    await confirm($tt('production.recipeDeleteConfirm', { name }), $tt('production.recipeTitle'));
+  } catch {
+    return;
+  }
+  try {
+    await api.settings.deleteGenerationRecipe(name);
+    const next = { ...generationRecipes.value };
+    delete next[name];
+    generationRecipes.value = next;
+    if (currentRecipeName.value === name) currentRecipeName.value = '';
+  } catch (e) {
+    toast.error($tt('studio.error', { msg: (e as Error).message || String(e) }));
+  }
+}
+
+async function reuseImageRequest(item: GalleryItem) {
+  const taskId = String(item.source_task_id || item.metadata?.source_task_id || '');
+  if (!taskId) {
+    toast.warning($tt('production.recipeHistoryMissing'));
+    return;
+  }
+  try {
+    const task = await api.gen.getMediaTask(taskId) as { params?: { request?: Record<string, unknown> } };
+    const request = task.params?.request;
+    if (!request) throw new Error($tt('production.recipeHistoryMissing'));
+    const model = String(request.model || item.model || '');
+    const [modelKey, versionKey = ''] = model.split(':');
+    const modelVersion = `${modelKey}|${versionKey}`;
+    if (!isModelAvailable(modelKey, versionKey)) {
+      throw new Error($tt('production.recipeMissing', { items: [modelVersion].join(', ') }));
+    }
+    for (const assetId of [request.source_asset_id, request.structural_guide?.asset_id].filter(Boolean) as string[]) {
+      await api.gen.getAssetLineage(assetId);
+    }
+    params.model = modelKey;
+    params.version = versionKey;
+    selectedModelVersion.value = modelVersion;
+    await loadCompatibleAdapters(modelKey);
+    Object.assign(params, composerParamsFromRequest(request));
+    params.prompt = String(request.prompt || '');
+    params.title = String(request.title || '');
+    selectedSize.value = `${params.width}x${params.height}`;
+    if (request.source_asset_id) {
+      const path = `asset:${String(request.source_asset_id)}`;
+      referenceImage.value = { path, previewUrl: api.gallery.getImageUrl(path) };
+      imageMode.value = 'img2img';
+    } else {
+      referenceImage.value = null;
+      imageMode.value = 'text2img';
+    }
+    const guide = request.structural_guide as Record<string, unknown> | undefined;
+    if (guide?.asset_id) {
+      const path = `asset:${String(guide.asset_id)}`;
+      controlImage.value = { path, previewUrl: api.gallery.getImageUrl(path) };
+    }
+    previewVisible.value = false;
+    openComposerDrawer();
+    persistComposerSnapshot();
+    toast.success($tt('production.recipeHistoryRestored'));
+  } catch (e) {
+    toast.error($tt('studio.error', { msg: (e as Error).message || String(e) }));
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/*  Generation logic (text-to-image + image-to-image)                  */
 /* ------------------------------------------------------------------ */
 
 let activeGenStream: EventSource | null = null;
@@ -2434,14 +2696,9 @@ function collectExtraReferenceAssetIds(sourceAssetId: string | null): string[] {
   return ids.slice(0, cap);
 }
 
-function resolveSeedForTask(baseSeed: number | null, batchIndex: number): number | null {
-  if (baseSeed == null) return null;
-  return baseSeed + batchIndex;
-}
-
 async function submitImageGenerationTask(
   ctx: GenerationPrepared,
-  opts: { prompt: string; title: string; seed: number | null; n: number },
+  opts: { prompt: string; title: string; seed: number | null; n: number; defer?: boolean },
 ): Promise<unknown> {
   const enhCommon = {
     parameters: currentModelConfig.value?.parameters as Record<string, unknown> | undefined,
@@ -2454,6 +2711,7 @@ async function submitImageGenerationTask(
   };
 
   if (ctx.hasRef) {
+    if (opts.defer) throw new Error($tt('production.batchTextToImageOnly'));
     const editBody: Record<string, unknown> = {
       model: ctx.modelStr,
       operation: 'rewrite',
@@ -2472,11 +2730,13 @@ async function submitImageGenerationTask(
       scheduler_shift: params.scheduler_shift,
       use_empirical_mu: params.use_empirical_mu === true,
       adapters: ctx.adapters,
-      source_fidelity: strengthToSourceFidelity(
-        params.strength,
-        strengthDefaultFromRegistry(currentModelConfig.value?.parameters as Record<string, unknown> | undefined),
-      ),
-      size: `${params.width}x${params.height}`,
+      source_fidelity: img2imgUsesStrength(currentModelConfig.value?.parameters as Record<string, unknown> | undefined)
+        ? strengthToSourceFidelity(params.strength, strengthDefaultFromRegistry(currentModelConfig.value?.parameters as Record<string, unknown> | undefined))
+        : undefined,
+      size: currentModelConfig.value?.parameters?.edit_match_input_size && inheritReferenceSize.value
+        ? undefined
+        : `${params.width}x${params.height}`,
+      prompt_mode: params.prompt_mode || 'upsample',
       metadata: { ...ctx.meta },
       priority: 'normal',
     };
@@ -2488,6 +2748,7 @@ async function submitImageGenerationTask(
     if (extraRefs.length) {
       editBody.reference_asset_ids = extraRefs;
     }
+    if (layoutBoxes.value.length) editBody.layout_boxes = layoutBoxes.value;
     return api.gen.createImageEdit(editBody);
   }
 
@@ -2508,51 +2769,79 @@ async function submitImageGenerationTask(
     scheduler_shift: params.scheduler_shift,
     use_empirical_mu: params.use_empirical_mu === true,
     adapters: ctx.adapters,
+    prompt_mode: params.prompt_mode || 'upsample',
     metadata: { ...ctx.meta },
     priority: 'normal',
   };
   if (hasRegistryParam(currentModelConfig.value?.parameters as Record<string, unknown>, 'use_pe')) {
     genBody.use_pe = params.use_pe !== false;
   }
+  if (layoutBoxes.value.length) genBody.layout_boxes = layoutBoxes.value;
   const genEnh = appendZImageEnhancementFields(genBody, enhCommon);
   if (!genEnh.ok) {
     throw new Error($tt('create.inpaintPairRequired'));
   }
+  if (opts.defer) return genBody;
   return api.gen.createImageGeneration(genBody);
 }
 
 async function queuePromptsToServer() {
-  const lines = splitComposerPromptLines(params.prompt);
-  if (lines.length === 0) {
+  if (!String(params.prompt || '').trim()) {
     toast.warning($tt('studio.enterPrompt'));
     return;
   }
   if (queueSubmitting.value) return;
-
   queueSubmitting.value = true;
-  const baseSeed = seedForSubmit(params.seed);
-  const title = String(params.title || '').trim();
-
   try {
     const ctx = await prepareGenerationContext();
     if (!ctx) return;
-
-    for (let i = 0; i < lines.length; i += 1) {
-      await submitImageGenerationTask(ctx, {
-        prompt: lines[i],
-        title,
-        seed: resolveSeedForTask(baseSeed, i),
-        n: 1,
-      });
-    }
-
-    params.prompt = '';
-    toast.success(
-      lines.length > 1
-        ? $tt('create.batchSubmitted', { count: lines.length })
-        : $tt('assistant.taskQueued'),
-    );
+    await submitImageGenerationTask(ctx, {
+      prompt: String(params.prompt),
+      title: String(params.title || '').trim(),
+      seed: seedForSubmit(params.seed),
+      n: 1,
+    });
+    toast.success($tt('assistant.taskQueued'));
     tasksStore.pollQueueOnce();
+  } catch (e) {
+    toast.error($tt('studio.error', { msg: (e as Error).message || String(e) }));
+  } finally {
+    queueSubmitting.value = false;
+  }
+}
+
+async function submitImageBatch(payload: {
+  title: string;
+  prompts: string[];
+  n: number;
+  seedPolicy: import('@/types').ImageSeedPolicy;
+  seed: number;
+}) {
+  if (queueSubmitting.value) return;
+  queueSubmitting.value = true;
+  try {
+    const ctx = await prepareGenerationContext();
+    if (!ctx) return;
+    const baseRequest = await submitImageGenerationTask(ctx, {
+      prompt: payload.prompts[0],
+      title: payload.title,
+      seed: payload.seed,
+      n: payload.n,
+      defer: true,
+    }) as Record<string, unknown>;
+    const batch = await api.gen.createImageBatch({
+      title: payload.title,
+      operation: 'create',
+      base_request: baseRequest,
+      prompts: payload.prompts,
+      seed_policy: payload.seedPolicy,
+      seed: payload.seed,
+    });
+    params.prompt = payload.prompts.join('\n');
+    batchPlannerOpen.value = false;
+    tasksStore.pollQueueOnce();
+    toast.success($tt('production.batchSubmitted', { count: batch.total_outputs }));
+    router.push({ name: 'task_queue', query: { batch: batch.id } });
   } catch (e) {
     toast.error($tt('studio.error', { msg: (e as Error).message || String(e) }));
   } finally {
@@ -2948,7 +3237,7 @@ function onCardAction({ action, item }: { action: string; item: GalleryItem }) {
       downloadItem(item);
       break;
     case 'delete':
-      deleteItem(item);
+      void onDeleteAsset(item);
       break;
     case 'lineage':
       lineageTargetAssetId.value = item.path.startsWith('asset:')
@@ -2956,6 +3245,67 @@ function onCardAction({ action, item }: { action: string; item: GalleryItem }) {
         : '';
       showLineageDrawer.value = true;
       break;
+  }
+}
+
+async function onCanvasProductionAction({ action, items }: { action: string; items: GalleryItem[] }) {
+  if (!items.length) return;
+  if (action === 'compare') {
+    if (items.length < 2 || items.length > 4) {
+      toast.warning($tt('production.compareHint'));
+      return;
+    }
+    productionCompareItems.value = items;
+    productionCompareOpen.value = true;
+    return;
+  }
+  if (action === 'upscale') {
+    batchUpscaleItems.value = items;
+    if (!upscaleModelVersion.value) upscaleModelVersion.value = upscaleModelOptions.value[0]?.value || '';
+    batchUpscaleOpen.value = true;
+    return;
+  }
+  queueSubmitting.value = true;
+  try {
+    if (action === 'favorite') {
+      await Promise.all(items.map((item) => api.gen.setAssetFavorite(item.path.slice('asset:'.length), !item.metadata?.favorite)));
+      await loadGallery(true);
+    } else if (action === 'export') {
+      const blob = await api.gen.exportAssets({ assetIds: items.map((item) => item.path.slice('asset:'.length)) });
+      downloadBlob(blob, `${canvasSessionTitle.value || 'images'}.zip`);
+      toast.success($tt('production.exportReady'));
+    }
+  } catch (e) {
+    toast.error($tt('studio.error', { msg: (e as Error).message || String(e) }));
+  } finally {
+    queueSubmitting.value = false;
+  }
+}
+
+async function submitCanvasBatchUpscale() {
+  if (!batchUpscaleItems.value.length || !upscaleModelVersion.value) return;
+  queueSubmitting.value = true;
+  try {
+    const [modelKey, versionKey] = upscaleModelVersion.value.split('|');
+    const batch = await api.gen.createImageBatch({
+      title: `${canvasSessionTitle.value || 'Images'} · upscale`,
+      operation: 'upscale',
+      source_asset_ids: batchUpscaleItems.value.map((item) => item.path.slice('asset:'.length)),
+      base_request: {
+        model: versionKey ? `${modelKey}:${versionKey}` : modelKey,
+        scale: upscaleParams.upscale_scale,
+        denoise: upscaleParams.upscale_denoise,
+        tile_size: upscaleParams.upscale_tile,
+        metadata: { canvas_session_id: canvasSessionId.value || undefined },
+      },
+    });
+    batchUpscaleOpen.value = false;
+    tasksStore.pollQueueOnce();
+    router.push({ name: 'task_queue', query: { batch: batch.id } });
+  } catch (e) {
+    toast.error($tt('studio.error', { msg: (e as Error).message || String(e) }));
+  } finally {
+    queueSubmitting.value = false;
   }
 }
 
@@ -3240,6 +3590,7 @@ onMounted(async () => {
   if (route.query.verify === '1') verificationRecipeActive.value = true;
   await loadModelRegistry();
   loadPresets();
+  loadGenerationRecipes();
   loadRecentImages();
   loadGallery(true);
   try {

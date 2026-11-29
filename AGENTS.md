@@ -61,6 +61,7 @@ make lint                # cargo fmt --all -- --check
 make frontend-typecheck
 make frontend-build      # writes out/frontend/dist/
 make frontend-canvas-unit
+make frontend-production-unit
 ```
 
 `cargo test` takes one Cargo package filter. Extra names after `--` are libtest filters. `--exact` needs the full test path. From the repo root, pass `--manifest-path native/Cargo.toml`; the root manifest is not the Rust workspace. `danmo-server` has no lib target.
@@ -85,12 +86,18 @@ cargo run --manifest-path native/Cargo.toml -p danmo-cli --features mlx-metal --
   --model z-image-turbo --prompt "a red apple" --output out.png
 ```
 
-CLI sources are absolute or workspace-relative file paths, not asset ids. `--lora` accepts a file path, a user LoRA id from `{workspace}/config/user_loras.json`, or a registry card, with optional `:weight`. Every binary supports `--help`.
+CLI sources are absolute or workspace-relative file paths, not asset ids. `--lora` accepts a file path, a user LoRA id from `{workspace}/config/user_loras.json`, or a registry card, with optional `:weight`. Creation commands accept the matching REST JSON body via `--request-json` / `--request-file`; `--dry-run` validates typed request mapping without loading weights, and `--json` keeps results machine-readable. Every binary supports `--help`. Coding Agent functional tests: `docs/cli_agent_testing.md`.
+
+## Local LLM chat
+
+The language-model page is `#/llm_create`. Qwen3.5 is one `llm` registry entry with `vision_support` and `reasoning_support` capabilities; there is no separate VLM model category. The built-in provider and OpenAI-compatible cloud providers are selected under Settings → Integrations → LLM provider, without silent fallback between them.
+
+The server exposes `GET /v1/models` and `POST /v1/chat/completions`. Chat supports streaming, token usage, sampling controls, `reasoning_effort=off|low|medium|high`, and image data URLs. Images belong to chat messages, not the asset library. The built-in Qwen3.5 worker has a separate MLX executor and KV cache, resident-model TTL/unload controls, and cancellation; it does not wait behind image/video generation.
 
 ## Gotchas
 
 - **No product Python.** Serving, engine, and training do not use a Python runtime. Desktop starts `danqing-api` only (no thin uvicorn / venv). Vendor Python under `native/third_party/` stays for MLX/ggml builds; development shell helpers may still use system `python3` for JSON parsing.
-- **LoRA training runs the full Rust MLX pipeline** (VAE latent cache → Qwen3 TE → differentiable 30-block DiT with per-block `mx.checkpoint` → AdamW → DiffSynth-keyed adapter export). Z-Image / Z-Image-Turbo only; non-MLX builds return an error; quantized base tiers are rejected at submit (training needs a dense bundle). Remaining gates before "done": face detection for `face_crop=on`, per-tensor gradient evidence, checkpoint-resume E2E, a full-length 2500-step run, and the CUDA gate — see `docs/rust_mlx_migration_todo.md`. Do not revive a Python trainer. Downloaded LoRA inference remains supported.
+- **LoRA training runs the full Rust MLX pipeline** (VAE latent cache → text encoder → differentiable DiT with per-block `mx.checkpoint` → AdamW → DiffSynth-keyed adapter export). Z-Image / Z-Image-Turbo and ERNIE-Image SFT are supported; ERNIE-Image-Turbo has no official DiffSynth training recipe and is inference-only. ERNIE follows the official rank-32 attention-only recipe (50 repeats × 5 epochs = 250 steps per source image), keeps AdamW moments in checkpoints, and resumes deterministically. Non-MLX builds return an error; quantized base tiers are rejected at submit (training needs a dense bundle). Remaining gates before "done": Z-Image face detection for `face_crop=on`, full-length recipe runs, and the CUDA gate — see `docs/rust_mlx_migration_todo.md`. Do not revive a Python trainer. Downloaded LoRA inference remains supported.
 - **Fail loud.** A missing capability, tensor, or backend is an error. Do not add a second runtime, a weaker path, or a silent default. CPU is a real device only when it was selected for the process.
 - Families do not import each other. Family-id dispatch belongs in `families/mod.rs`. `pipeline`, `session`, `common`, `runtime`, `weights`, and server adapters do not branch on family ids.
 - Do not invent Hugging Face repo ids. An unpublished version key is absent and generation fails.

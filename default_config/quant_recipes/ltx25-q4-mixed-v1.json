@@ -1,9 +1,18 @@
 {
   "id": "ltx25-q4-mixed-v1",
-  "version": 1,
+  "version": 2,
   "family": "ltx25",
   "components": [
-    "."
+    ".",
+    "text_encoder"
+  ],
+  "exclude": [
+    "diffusion_models",
+    "text_encoders",
+    "vae",
+    "latent_upscale_models",
+    "loras",
+    "model_patches"
   ],
   "keep_dense": [
     "*embed*",
@@ -19,16 +28,17 @@
     "*time_in*",
     "*pos_embed*",
     "*patch_embed*",
-    "*proj_in*",
-    "*proj_out*",
     "*time_embed*",
     "*t_embed*",
     "*cap_embed*",
     "*guidance*",
     "*rope*",
-    "*bias"
+    "*bias",
+    "proj_in.weight",
+    "proj_out.weight",
+    "audio_proj_out.weight"
   ],
-  "min_elements": 262144,
+  "min_elements": 65536,
   "quantize": {
     "bits": 4,
     "group_size": 32

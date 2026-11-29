@@ -41,6 +41,7 @@ struct CoverEncoded {
     enc_len: usize,
     enc_dim: usize,
     non_cover: Option<Vec<f32>>,
+    non_cover_enc_len: Option<usize>,
     load_secs: f64,
     encode_secs: f64,
 }
@@ -557,16 +558,20 @@ pub fn cover(
                         stream,
                     )?;
                     encoded.eval()?;
-                    Some(encoded.to_vec_f32(stream)?)
+                    Some((encoded.to_vec_f32(stream)?, encoded.shape()[1] as usize))
                 } else {
                     None
                 };
+                let (non_cover, non_cover_enc_len) = non_cover
+                    .map(|(values, length)| (Some(values), Some(length)))
+                    .unwrap_or((None, None));
                 let encode_secs = started.elapsed().as_secs_f64() - load_secs;
                 Ok(CoverEncoded {
                     encoder: encoder.to_vec_f32(stream)?,
                     enc_len: encoder.shape()[1] as usize,
                     enc_dim: encoder.shape()[2] as usize,
                     non_cover,
+                    non_cover_enc_len,
                     load_secs,
                     encode_secs,
                 })
@@ -617,11 +622,7 @@ pub fn cover(
             ))
         },
         |step| {
-            let encoder = if step.text2music {
-                encoded.non_cover.as_deref().unwrap_or(&encoded.encoder)
-            } else {
-                encoded.encoder.as_slice()
-            };
+            let (encoder, enc_len) = cover_step_condition(&encoded, step.text2music);
             let context = if step.text2music {
                 non_cover_context.as_deref().unwrap_or(&context)
             } else {
@@ -636,7 +637,7 @@ pub fn cover(
                 step.latents,
                 context,
                 encoder,
-                encoded.enc_len as i32,
+                enc_len as i32,
                 encoded.enc_dim as i32,
                 step.conditional,
                 step.timestep,
@@ -1240,6 +1241,15 @@ fn fit_latents(source: &[f32], silence: &[f32], frames: usize) -> Vec<f32> {
     fitted
 }
 
+fn cover_step_condition(encoded: &CoverEncoded, text2music: bool) -> (&[f32], usize) {
+    if text2music {
+        if let (Some(values), Some(length)) = (&encoded.non_cover, encoded.non_cover_enc_len) {
+            return (values, length);
+        }
+    }
+    (&encoded.encoder, encoded.enc_len)
+}
+
 fn step_velocity(
     dit_key: &CacheKey,
     dit_dir: &Path,
@@ -1517,11 +1527,27 @@ fn draw_seed() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        cache_key, code_context, fsq_cover_acoustic, locate, resident,
-        sample_timbre_reference_latents, silence_tensor, SILENCE_CHANNELS,
+        cache_key, code_context, cover_step_condition, fsq_cover_acoustic, locate, resident,
+        sample_timbre_reference_latents, silence_tensor, CoverEncoded, SILENCE_CHANNELS,
     };
     use crate::families::ace_step::mlx::model::{self, AceConfig};
     use std::path::PathBuf;
+
+    #[test]
+    fn cover_switch_uses_the_non_cover_token_length() {
+        let encoded = CoverEncoded {
+            encoder: vec![0.0; 10],
+            enc_len: 10,
+            enc_dim: 2,
+            non_cover: Some(vec![0.0; 24]),
+            non_cover_enc_len: Some(12),
+            load_secs: 0.0,
+            encode_secs: 0.0,
+        };
+        assert_eq!(cover_step_condition(&encoded, false).1, 10);
+        let (values, length) = cover_step_condition(&encoded, true);
+        assert_eq!((values.len(), length), (24, 12));
+    }
 
     #[test]
     fn timbre_reference_is_seeded_bounded_and_uses_short_sources() {
@@ -1553,7 +1579,7 @@ mod tests {
     #[ignore = "loads the XL DiT and detokenizes four FSQ codes"]
     fn detokenize_audio_codes_are_finite() {
         let bundle = PathBuf::from(
-            "/Users/nil.luo/Workspace/studio-workspace/models/Audio/acestep-v15-xl-turbo",
+            "/Users/nil.luo/Workspace/studio-workspace/models/Audio/acestep-v15-xl-turbo-fp16",
         );
         if !bundle.join("acestep-v15-xl-turbo/config.json").is_file() {
             eprintln!("skip: turbo DiT config missing");
@@ -1593,7 +1619,7 @@ mod tests {
     #[ignore = "loads the XL DiT and retokenizes silence through the FSQ cover codec"]
     fn fsq_cover_retokenizes_silence() {
         let bundle = PathBuf::from(
-            "/Users/nil.luo/Workspace/studio-workspace/models/Audio/acestep-v15-xl-turbo",
+            "/Users/nil.luo/Workspace/studio-workspace/models/Audio/acestep-v15-xl-turbo-fp16",
         );
         if !bundle.join("acestep-v15-xl-turbo/config.json").is_file() {
             eprintln!("skip: turbo DiT config missing");

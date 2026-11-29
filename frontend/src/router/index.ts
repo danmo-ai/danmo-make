@@ -27,6 +27,11 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/AudioCreateView.vue'),
   },
   {
+    path: '/llm_create',
+    name: 'llm_create',
+    component: () => import('@/views/LlmCreateView.vue'),
+  },
+  {
     path: '/lora_train',
     name: 'lora_train',
     component: () => import('@/views/LoraTrainView.vue'),

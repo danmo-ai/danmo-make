@@ -112,14 +112,14 @@ const topK = ref('0');
 const cfgScale = ref('2');
 const useFsm = ref(true);
 const negativePrompt = ref('');
-const edited = reactive({ caption: '', lyrics: '' });
+const edited = reactive({ caption: null as string | null, lyrics: null as string | null });
 
 const resultCaption = computed({
-  get: () => edited.caption || props.result?.caption || '',
+  get: () => edited.caption ?? props.result?.caption ?? '',
   set: (value) => { edited.caption = value; },
 });
 const resultLyrics = computed({
-  get: () => edited.lyrics || props.result?.lyrics || '',
+  get: () => edited.lyrics ?? props.result?.lyrics ?? '',
   set: (value) => { edited.lyrics = value; },
 });
 const resultCodes = computed(() => props.result?.audio_code_indices || []);
@@ -140,13 +140,19 @@ watch(open, (visible) => {
   timesignature.value = String(props.initial.time_signature || '');
   vocalLanguage.value = String(props.initial.vocal_language || '');
   seed.value = props.initial.seed == null ? '' : String(props.initial.seed);
-  edited.caption = '';
-  edited.lyrics = '';
+  edited.caption = null;
+  edited.lyrics = null;
 });
 
-watch(() => props.result, () => {
-  edited.caption = '';
-  edited.lyrics = '';
+watch(() => props.result, (result) => {
+  edited.caption = null;
+  edited.lyrics = null;
+  if (!result) return;
+  if (result.bpm != null) bpm.value = String(result.bpm);
+  if (result.duration != null) duration.value = String(result.duration);
+  keyscale.value = result.keyscale;
+  timesignature.value = result.timesignature;
+  vocalLanguage.value = result.language;
 });
 
 function run() {

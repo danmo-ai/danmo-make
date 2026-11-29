@@ -19,7 +19,6 @@ mod lm_expand;
 mod lm_format;
 mod lm_fsm;
 mod lm_prompt;
-mod lm_sample;
 mod lyrics;
 mod lyrics_dtw;
 mod mlx;
@@ -704,7 +703,7 @@ mod e2e_real_turbo {
     #[ignore = "loads the XL turbo safetensors bundle and denoises"]
     fn lyric_alignment_times_sung_lines() {
         let bundle = std::path::Path::new(
-            "/Users/nil.luo/Workspace/studio-workspace/models/Audio/acestep-v15-xl-turbo",
+            "/Users/nil.luo/Workspace/studio-workspace/models/Audio/acestep-v15-xl-turbo-fp16",
         );
         if !bundle.join("acestep-v15-xl-turbo/config.json").is_file() {
             eprintln!("skip: XL turbo safetensors missing");

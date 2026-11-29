@@ -47,7 +47,7 @@
               </DqIcon>
             </DqIconButton>
             <div v-if="infoOpen && dialogVisible" class="gallery-asset-tip" role="tooltip">
-              <GalleryAssetDetailMeta :item="currentItem" show-prompt />
+              <GalleryAssetDetailMeta :item="currentItem" show-prompt @reuse="emit('reuse', $event)" />
             </div>
           </div>
           <DqDropdown
@@ -88,6 +88,16 @@
             @click="downloadCurrent"
           >
             <DqIcon :size="14"><Download /></DqIcon>
+          </DqIconButton>
+          <DqIconButton
+            v-if="currentItem"
+            type="text"
+            size="sm"
+            :label="$t('canvas.deleteAsset')"
+            class="gallery-preview-header__delete"
+            @click="deleteCurrent"
+          >
+            <DqIcon :size="14"><Delete /></DqIcon>
           </DqIconButton>
           <div v-if="media === 'image'" class="gallery-preview-header__zoom">
             <button
@@ -215,6 +225,7 @@ import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue';
 import {
   ArrowLeft,
   ArrowRight,
+  Delete,
   Download,
   Film,
   Headset,
@@ -246,6 +257,8 @@ const emit = defineEmits<{
   (e: 'update:open', value: boolean): void;
   (e: 'update:index', value: number): void;
   (e: 'transfer', payload: { item: GalleryItem; targetSessionId: string }): void;
+  (e: 'delete', item: GalleryItem): void;
+  (e: 'reuse', item: GalleryItem): void;
 }>();
 
 function onTransferCommand(targetSessionId: string) {
@@ -472,6 +485,12 @@ function downloadCurrent() {
   a.click();
 }
 
+function deleteCurrent() {
+  const item = currentItem.value;
+  if (!item) return;
+  emit('delete', item);
+}
+
 function goPrev() {
   if (!canGoPrev.value) return;
   resetImageZoom();
@@ -655,6 +674,10 @@ onBeforeUnmount(() => {
 .gallery-preview-header__menu-hint {
   font-size: var(--dq-font-size-caption);
   color: var(--dq-label-secondary);
+}
+
+.gallery-preview-header__delete {
+  color: var(--dq-danger);
 }
 
 .gallery-preview-header__zoom {
@@ -955,34 +978,35 @@ onBeforeUnmount(() => {
 </style>
 
 <style>
-.gallery-preview-dialog .dq-dialog-header {
-  padding: 10px 14px;
-  gap: 8px;
-}
-
-.gallery-preview-dialog .dq-dialog-content {
+/* class is on DialogContent (forwarded by DqDialog), not a wrapper */
+.dq-dialog-content.gallery-preview-dialog {
   max-height: min(94vh, 920px);
   overflow: visible;
 }
 
-.gallery-preview-dialog .dq-dialog-body {
+.dq-dialog-content.gallery-preview-dialog .dq-dialog-header {
+  padding: 10px 14px;
+  gap: 8px;
+}
+
+.dq-dialog-content.gallery-preview-dialog .dq-dialog-body {
   padding: 8px 12px 16px;
 }
 
-.gallery-preview-dialog--image .dq-dialog-body {
-  padding: 0;
-}
-
-.gallery-preview-dialog--image .dq-dialog-content {
+.dq-dialog-content.gallery-preview-dialog--image {
   overflow: visible;
 }
 
-.gallery-preview-dialog--audio .dq-dialog-body {
+.dq-dialog-content.gallery-preview-dialog--image .dq-dialog-body {
+  padding: 0;
+}
+
+.dq-dialog-content.gallery-preview-dialog--audio .dq-dialog-body {
   padding: 0 4px 12px;
   overflow-y: auto;
 }
 
-.gallery-preview-dialog--video .dq-dialog-body {
+.dq-dialog-content.gallery-preview-dialog--video .dq-dialog-body {
   padding: 0 4px 12px;
 }
 </style>

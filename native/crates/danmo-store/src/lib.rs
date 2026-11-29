@@ -1,7 +1,11 @@
-//! SQLite studio store. Same task, asset, and canvas tables as the previous product.
-//! `CREATE TABLE IF NOT EXISTS` only — no ALTER.
+//! SQLite studio store for tasks, assets, canvas sessions, and production batches.
 
 mod datasets;
+mod production;
+
+pub use production::{
+    GenerationBatchRow, NewGenerationBatch, NewGenerationBatchTask, ProductionTaskSpec,
+};
 
 use rusqlite::{params, Connection};
 use std::path::Path;
@@ -36,6 +40,8 @@ pub struct TaskRow {
     pub created_at: String,
     pub started_at: Option<String>,
     pub completed_at: Option<String>,
+    pub batch_id: Option<String>,
+    pub batch_index: Option<i64>,
 }
 
 #[derive(Debug, Clone)]
@@ -79,7 +85,7 @@ pub struct TaskStore {
     conn: Connection,
 }
 
-const TASK_COLS: &str = "id, kind, model_id, status, priority, progress, params, result, error_message, created_at, started_at, completed_at";
+const TASK_COLS: &str = "id, kind, model_id, status, priority, progress, params, result, error_message, created_at, started_at, completed_at, batch_id, batch_index";
 
 /// Gallery order key. Local ISO timestamps compare as text. SQLite
 /// `datetime('now')` values are UTC `YYYY-MM-DD HH:MM:SS`; `T` sorts before
@@ -153,6 +159,16 @@ impl TaskStore {
                 updated_at TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_canvas_sessions_media ON canvas_sessions(media);
+            CREATE TABLE IF NOT EXISTS generation_batches (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                operation TEXT NOT NULL,
+                plan_json TEXT NOT NULL,
+                seed_policy TEXT NOT NULL,
+                retry_of TEXT,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_generation_batches_created ON generation_batches(created_at);
             ",
         )?;
         let has_group_id: bool = conn.query_row(
@@ -163,6 +179,23 @@ impl TaskStore {
         if !has_group_id {
             conn.execute("ALTER TABLE assets ADD COLUMN group_id TEXT", [])?;
         }
+        for (name, definition) in [("batch_id", "TEXT"), ("batch_index", "INTEGER")] {
+            let exists: bool = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('tasks') WHERE name=?1)",
+                [name],
+                |row| row.get(0),
+            )?;
+            if !exists {
+                conn.execute(
+                    &format!("ALTER TABLE tasks ADD COLUMN {name} {definition}"),
+                    [],
+                )?;
+            }
+        }
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_tasks_batch ON tasks(batch_id, batch_index)",
+            [],
+        )?;
         Ok(Self { conn })
     }
 
@@ -599,6 +632,8 @@ fn read_task(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRow> {
         created_at: row.get(9)?,
         started_at: row.get(10)?,
         completed_at: row.get(11)?,
+        batch_id: row.get(12)?,
+        batch_index: row.get(13)?,
     })
 }
 

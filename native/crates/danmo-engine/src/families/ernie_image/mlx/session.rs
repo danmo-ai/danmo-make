@@ -17,7 +17,7 @@ use crate::families::{DitDecode, DitImageSession};
 use crate::runtime::GgmlContext;
 
 #[derive(Clone)]
-struct TextBatch {
+pub(crate) struct TextBatch {
     values: Vec<f32>,
     lens: Vec<i32>,
     tokens: i32,
@@ -37,6 +37,7 @@ pub(crate) struct MlxSession {
     text: Option<TextBatch>,
     revised_prompt: Option<String>,
     sigmas: Option<Vec<f32>>,
+    loras: Vec<crate::weights::LoraFile>,
     scheduler_shift: f32,
     train_timesteps: f32,
 }
@@ -45,6 +46,7 @@ impl MlxSession {
     pub(crate) fn prepare(
         run: &ResolvedRun,
         request: &ImageGenerationRequest,
+        loras: Vec<crate::weights::LoraFile>,
     ) -> Result<Self, EngineError> {
         let bundle = &run.bundle;
         if !crate::weights::is_safetensors_image_bundle(bundle) {
@@ -137,6 +139,7 @@ impl MlxSession {
             text: None,
             revised_prompt: None,
             sigmas: None,
+            loras,
             scheduler_shift: shift,
             train_timesteps: scheduler.1,
         })
@@ -258,6 +261,7 @@ impl MlxSession {
 
 impl DitImageSession for MlxSession {
     fn encode(&mut self, _ctx: &GgmlContext, exec: &ExecutionContext) -> Result<(), EngineError> {
+        danmo_mlx::reset_peak_memory().map_err(from_mlx)?;
         self.revised_prompt = self.enhance_prompt(exec)?;
         let prompt = self
             .revised_prompt
@@ -297,11 +301,13 @@ impl DitImageSession for MlxSession {
             return Err(EngineError::bad_request("ERNIE seed must be non-negative"));
         }
         let key = cache_key(&self.bundle.join("transformer")).map_err(from_mlx)?;
+        let vae_key = cache_key(&self.bundle.join("vae")).map_err(from_mlx)?;
         let config = self.config;
         let grid_h = (self.height / 16) as i32;
         let grid_w = (self.width / 16) as i32;
         let guidance = self.request.guidance.unwrap_or(4.0);
         let train_timesteps = self.train_timesteps;
+        let loras = self.loras.clone();
         let exec = exec.clone();
         crate::runtime::mlx_executor()
             .map_err(from_mlx)?
@@ -309,6 +315,7 @@ impl DitImageSession for MlxSession {
                 denoise(
                     cache,
                     &key,
+                    &vae_key,
                     config,
                     &text,
                     &sigmas,
@@ -317,6 +324,7 @@ impl DitImageSession for MlxSession {
                     seed as u64,
                     guidance,
                     train_timesteps,
+                    &loras,
                     &exec,
                     stream,
                 )
@@ -328,6 +336,7 @@ impl DitImageSession for MlxSession {
         self: Box<Self>,
         _ctx: &GgmlContext,
         latents: &[f32],
+        exec: &ExecutionContext,
     ) -> Result<DitDecode, EngineError> {
         let key = cache_key(&self.bundle.join("vae")).map_err(from_mlx)?;
         let grid_h = (self.height / 16) as i32;
@@ -342,10 +351,24 @@ impl DitImageSession for MlxSession {
                 vae::decode(&weights, &latents, grid_h, grid_w, width, height, stream)
             })
             .map_err(from_mlx)?;
-        let mut metadata = json!({"use_pe": self.request.use_pe.unwrap_or(true)});
+        let mut metadata = json!({
+            "use_pe": self.request.use_pe.unwrap_or(true),
+            "memory_peak_bytes": danmo_mlx::peak_memory().unwrap_or(0),
+            "memory_active_bytes": danmo_mlx::active_memory().unwrap_or(0),
+            "elapsed_seconds": exec.started.elapsed().as_secs_f64(),
+        });
         if let Some(prompt) = self.revised_prompt {
             metadata["revised_prompt"] = json!(prompt);
         }
+        exec.log(
+            "info",
+            &format!(
+                "ERNIE memory peak={} active={} bytes elapsed={:.3}s",
+                metadata["memory_peak_bytes"],
+                metadata["memory_active_bytes"],
+                metadata["elapsed_seconds"]
+            ),
+        )?;
         Ok(DitDecode {
             preview_png: crate::common::png::encode_rgb(width, height, &pixels),
             graph_computes: self.request.steps.unwrap_or(50),
@@ -354,9 +377,10 @@ impl DitImageSession for MlxSession {
     }
 }
 
-fn denoise(
+pub(crate) fn denoise(
     cache: &mut danmo_mlx::ModelCache,
     key: &danmo_mlx::CacheKey,
+    vae_key: &danmo_mlx::CacheKey,
     config: ErnieConfig,
     text: &TextBatch,
     sigmas: &[f32],
@@ -365,6 +389,7 @@ fn denoise(
     seed: u64,
     guidance: f32,
     train_timesteps: f32,
+    loras: &[crate::weights::LoraFile],
     exec: &ExecutionContext,
     stream: &Stream,
 ) -> MlxResult<Vec<f32>> {
@@ -372,11 +397,23 @@ fn denoise(
         return Err(Error::new("ERNIE", "denoise schedule is empty"));
     }
     let weights = resident::resident(cache, key, Component::Transformer, stream)?;
+    let weights = if loras.is_empty() {
+        weights
+    } else {
+        weights
+            .attach_lora_routed(loras, stream, &super::lora::route_ernie_image)
+            .map_err(|error| Error::new("ERNIE-Image LoRA", error.to_string()))?
+    };
     let batch = text.lens.len() as i32;
     let text_array = Array::from_f32_slice(&text.values, &[batch, text.tokens, text.hidden])?
         .astype(Dtype::BFloat16, stream)?;
     let prepared = Prepared::new(config, batch, grid_h, grid_w, &text.lens, stream)?;
     let compiled = CompiledForward::new(weights, config, text_array, prepared, stream)?;
+    let preview_interval = exec.observer.preview_interval_steps();
+    let preview_max_edge = exec.observer.preview_max_edge();
+    let full_width = (grid_w * 16) as u32;
+    let full_height = (grid_h * 16) as u32;
+    let total = (sigmas.len() - 1) as u32;
     let mut latent = RandomKey::new(seed)?
         .normal(
             &[1, config.in_channels, grid_h, grid_w],
@@ -436,6 +473,38 @@ fn denoise(
         latent = Array::add(&sample, &Array::multiply(&velocity, &dt, stream)?, stream)?
             .astype(guided.dtype(), stream)?;
         latent.eval()?;
+        if let Some(interval) = preview_interval {
+            let step = index as u32 + 1;
+            if should_emit_preview(step, total, interval) {
+                let values = latent.to_vec_f32(stream)?;
+                let pixels = vae::decode(
+                    &resident::resident(cache, vae_key, Component::Vae, stream)?,
+                    &values,
+                    grid_h,
+                    grid_w,
+                    full_width,
+                    full_height,
+                    stream,
+                )?;
+                let (width, height) = preview_edge(full_width, full_height, preview_max_edge);
+                let pixels = if width == full_width && height == full_height {
+                    pixels
+                } else {
+                    crate::common::image::resize_bicubic(
+                        &pixels,
+                        full_width,
+                        full_height,
+                        width,
+                        height,
+                    )
+                    .map_err(|error| Error::new("ERNIE preview", error.to_string()))?
+                };
+                let png = crate::common::png::encode_rgb(width, height, &pixels);
+                exec.observer
+                    .write_step_preview(&png)
+                    .map_err(|error| Error::new("ERNIE preview", error.to_string()))?;
+            }
+        }
         exec.progress("denoise", index as u32 + 1, (sigmas.len() - 1) as u32)
             .map_err(|error| Error::new("ERNIE", error.to_string()))?;
     }
@@ -446,7 +515,7 @@ fn denoise(
     Ok(values)
 }
 
-fn pad_text(
+pub(crate) fn pad_text(
     positive: Vec<f32>,
     positive_len: i32,
     negative: Option<Vec<f32>>,
@@ -495,7 +564,7 @@ fn copy_text(source: &[f32], source_len: i32, _tokens: i32, hidden: i32, target:
     target.copy_from_slice(&source[..expected]);
 }
 
-fn read_scheduler(bundle: &Path) -> Result<(f32, f32), EngineError> {
+pub(crate) fn read_scheduler(bundle: &Path) -> Result<(f32, f32), EngineError> {
     let path = bundle.join("scheduler/scheduler_config.json");
     let text = std::fs::read_to_string(&path)
         .map_err(|error| EngineError::bad_request(format!("{}: {error}", path.display())))?;
@@ -519,6 +588,39 @@ fn read_scheduler(bundle: &Path) -> Result<(f32, f32), EngineError> {
         ));
     }
     Ok((shift, train))
+}
+
+fn should_emit_preview(step: u32, total: u32, interval: u32) -> bool {
+    let interval = interval.max(1);
+    step == 1 || step % interval == 0 || step == total
+}
+
+fn preview_edge(width: u32, height: u32, max_edge: u32) -> (u32, u32) {
+    let longest = width.max(height);
+    if max_edge == 0 || longest <= max_edge {
+        return (width.max(1), height.max(1));
+    }
+    let scale = max_edge as f32 / longest as f32;
+    (
+        (width as f32 * scale).round().max(1.0) as u32,
+        (height as f32 * scale).round().max(1.0) as u32,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{preview_edge, should_emit_preview};
+
+    #[test]
+    fn previews_include_first_interval_and_final_steps() {
+        assert!(should_emit_preview(1, 8, 2));
+        assert!(should_emit_preview(2, 8, 2));
+        assert!(!should_emit_preview(3, 8, 2));
+        assert!(should_emit_preview(7, 7, 2));
+        assert!(should_emit_preview(8, 8, 2));
+        assert_eq!(preview_edge(1024, 512, 256), (256, 128));
+        assert_eq!(preview_edge(512, 512, 512), (512, 512));
+    }
 }
 
 fn sample_top_p(
@@ -591,5 +693,90 @@ fn from_mlx(error: Error) -> EngineError {
         EngineError::Cancelled
     } else {
         crate::weights::WeightError::NotBuilt(error.to_string()).into()
+    }
+}
+
+#[cfg(test)]
+mod preview_e2e_tests {
+    use std::sync::{Arc, Mutex};
+
+    use super::{denoise, resident, ErnieConfig, TextBatch};
+    use crate::contract::{ExecutionContext, RunObserver};
+    use crate::error::EngineError;
+    use danmo_mlx::{ModelCache, Stream};
+
+    struct Observer {
+        previews: Mutex<Vec<Vec<u8>>>,
+    }
+
+    impl RunObserver for Observer {
+        fn progress(&self, _phase: &str, _step: u32, _total: u32) -> Result<(), EngineError> {
+            Ok(())
+        }
+
+        fn log(&self, _level: &str, _message: &str) -> Result<(), EngineError> {
+            Ok(())
+        }
+
+        fn phase(&self, _phase: &str) -> Result<(), EngineError> {
+            Ok(())
+        }
+
+        fn preview_interval_steps(&self) -> Option<u32> {
+            Some(1)
+        }
+
+        fn preview_max_edge(&self) -> u32 {
+            64
+        }
+
+        fn write_step_preview(&self, png: &[u8]) -> Result<(), EngineError> {
+            self.previews.lock().unwrap().push(png.to_vec());
+            Ok(())
+        }
+    }
+
+    #[test]
+    #[ignore = "runs two real DiT steps and VAE previews"]
+    fn real_denoise_emits_png_previews() {
+        let bundle = std::path::PathBuf::from(std::env::var("DANQING_TEST_ERNIE_BUNDLE").unwrap());
+        let config = ErnieConfig::load(&bundle.join("transformer")).unwrap();
+        let transformer = resident::cache_key(&bundle.join("transformer")).unwrap();
+        let vae = resident::cache_key(&bundle.join("vae")).unwrap();
+        let observer = Arc::new(Observer {
+            previews: Mutex::new(Vec::new()),
+        });
+        let exec = ExecutionContext::new("ernie-preview-test", observer.clone());
+        let text = TextBatch {
+            values: vec![0.0; 3 * config.text_dim as usize],
+            lens: vec![3],
+            tokens: 3,
+            hidden: config.text_dim,
+        };
+        let mut cache = ModelCache::new(64 * 1024 * 1024 * 1024);
+        let stream = Stream::gpu().unwrap();
+        let latents = denoise(
+            &mut cache,
+            &transformer,
+            &vae,
+            config,
+            &text,
+            &crate::families::ernie_image::schedule(2, 4.0).unwrap(),
+            4,
+            4,
+            42,
+            1.0,
+            1000.0,
+            &[],
+            &exec,
+            &stream,
+        )
+        .unwrap();
+        assert_eq!(latents.len(), 128 * 4 * 4);
+        let previews = observer.previews.lock().unwrap();
+        assert_eq!(previews.len(), 2);
+        assert!(previews
+            .iter()
+            .all(|png| png.starts_with(b"\x89PNG\r\n\x1a\n")));
     }
 }

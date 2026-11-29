@@ -1,6 +1,8 @@
 #[cfg(feature = "mlx")]
 mod mlx;
 mod session;
+#[cfg(feature = "mlx")]
+pub mod train;
 
 pub(crate) use session::ErnieImageFamily;
 

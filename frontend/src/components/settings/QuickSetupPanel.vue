@@ -131,7 +131,6 @@ async function applyRecommendedDefaults() {
   if (raw.video) payload.default_model_video = raw.video;
   if (raw.audio) payload.default_model_audio = raw.audio;
   if (raw.llm) payload.default_model_llm = raw.llm;
-  if (raw.vlm) payload.default_model_vlm = raw.vlm;
 
   applyingDefaults.value = true;
   try {

@@ -1,0 +1,26 @@
+{
+  "id": "flux3-q4-mixed-v1",
+  "version": 2,
+  "family": "flux3",
+  "components": [
+    "transformer",
+    "text_encoder"
+  ],
+  "keep_dense": [
+    "*embed*",
+    "*embedder*",
+    "*embed_tokens*",
+    "*norm*",
+    "*modulation*",
+    "*final_layer*",
+    "*time_in*",
+    "*pos_embed*",
+    "*patch_embed*",
+    "*bias"
+  ],
+  "min_elements": 262144,
+  "quantize": {
+    "bits": 4,
+    "group_size": 32
+  }
+}

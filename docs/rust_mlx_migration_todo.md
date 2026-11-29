@@ -43,17 +43,19 @@
 | P1 控制面 | pending | 真实 DB fixture、实时 SSE、鉴权、EngineRouter、核心路由 E2E、registry 启动校验（server adapter 家族分支已消除） |
 | P2 MLX runtime | pending | pipeline/session 去掉 ggml 类型、attention 分派、字节预算、TeaCache 原语、panic/OOM/cancel；DANQING_MLX_DEVICE 或删文档；mlx-cuda smoke（ltx25 已全部上 executor） |
 | P3 common | pending | 第二个使用方出现后再抽的 tokenizer、VAE、媒体和 scheduler fixture（guard 扩覆盖、ltx 孤儿删除已完成） |
-| P4 图像核心 | in_progress | **Flux2 已收口**：16/16 `e2e`+画质 `metal_parity`+`route`；fp16 create 热门 4/4；fp16 rewrite / `mlx-q`* 热门 `not_applicable`（路径不对称 / AGENTS 量化政策）。下一刀 Qwen-Image / ERNIE / FLUX 3 |
+| P4 图像核心 | in_progress | **Flux2 已收口**：16/16 `e2e`+画质 `metal_parity`+`route`；fp16 create 热门 4/4；fp16 rewrite / `mlx-q`* 热门 `not_applicable`（路径不对称 / AGENTS 量化政策）。**FLUX 3 原生实现与 Web/CLI 已进树，真权重 parity/性能/E2E 仍待权重获取**；其余 Qwen-Image / ERNIE |
 | P5 图像长尾 | in_progress | 注册表已删 Flux1 / cogview / hidream / boogu / step1x / fibo 生成卡；剩余：ernie、`fibo-edit-rmbg`、longcat、esrgan 性能/CUDA；旗舰接 FLUX 3 |
 | P6 音频 | in_progress | ACE 与 `main` 的成歌 parity、DiffRhythm。FSQ 翻唱编码已接到 `task=cover` |
 | P7 超分 | in_progress | SeedVR2 视频 7B MLX 已打通并有数值/E2E 证据；仍待性能门、长任务、3B/图像和 CUDA |
 | P8 视频 | in_progress | LTX25 已收口主路径；注册表已删 bernini / longcat-video / SeedVR2 3B；仍待 Wan、MiniMax H3、LongCat Avatar |
-| P9 外围、assistant、训练 | in_progress | 安装与画廊、本地 assistant。**训练骨架已进树**（假 latent probe）；缺 VAE/TE cache、可微 DiT+LoRA、真图 E2E |
+| P9 外围、assistant、训练 | in_progress | 安装与画廊、本地 assistant。Z-Image 与 ERNIE SFT 原生训练及真图短训已进树；缺完整配方长跑、CUDA 与最终矩阵门禁 |
 | P10 退役 | in_progress | 产品 Python 树 / thin uvicorn / parity 脚本已删。仍待：默认切满 Rust MLX、ggml 计算栈退役、干净环境安装测试 |
 
 P0 已落地、不要重做的部分：源码 Metal 构建；Z-Image fp16 create 在 Metal 上的 parity、热性能和峰值显存；mlx-q4/mlx-q8 的 parity 和峰值显存；会话生命周期；safetensors create/rewrite 进进程内 executor。量化 `metal_performance` 没有点亮。证据文件名在 `tests/parity/evidence/zimage-*2026-11-18.json`。
 
 P6 已落地、不要重做的部分：ACE XL 的 MLX 生成与 cover / cover-nofsq / repaint / lego / extract / complete 会话；5Hz LM 的格式化采样和时长规划音频码；FSQ tokenizer 把原曲潜变量编成码再 detokenize 成 DiT 条件；歌词 cross-attention 时间对齐；LoRA 走共享 `LinearWeight` 残差。还没有和 `main` 做逐条 parity，所以阶段不能标 done。
+
+P9 本地 assistant 已落地 Qwen3.5-4B 统一文本/思考/视觉、独立 MLX worker、KV cache、OpenAI 兼容流式接口、内置/云端 provider 和 `#/llm_create` 多轮图片问答 UI。2026-11-26 Metal 实测 BF16 与 q4-mixed 单图、q4 双图流式和视觉推理通过；视觉分层数值已对照官方 HF。CUDA 与性能门未跑，不能标全平台收口。证据 `tests/parity/evidence/qwen35-llm-2026-11-26.json`。
 
 ## 验收门
 
@@ -138,10 +140,15 @@ P6 已落地、不要重做的部分：ACE XL 的 MLX 生成与 cover / cover-no
 - **Flux2 收口（2026-11-19）**：修 main `session_persist` 误传 ctx 后采到 rewrite warm；因 main 仍走 fidelity img2img、Rust 走 BFL refcond，rewrite 热门标 `not_applicable`；`mlx-q`* 热门按 AGENTS 标 `not_applicable`。矩阵无 pending。证据 `tests/parity/evidence/flux2-fullblood-closeout-2026-11-19.json`。
 - `flux2`：**已收口**。Klein 4B/9B/base create/rewrite E2E+画质+路由已勾；fp16 create 热门已过；rewrite/量化热门 N/A。蒸馏包 guidance 必须是 1。像素相对 main 仍为观测项（9b MSE~5.5）。GGUF 图已删除。
 - `qwen_image`：create、edit、edit-2511、lightning、多参考、LoRA。Qwen2.5-VL 进 common；108 token crop 和条件拼接留在 family。
+- **FLUX 3 Image Klein（2026-11-23，实现进树，验收未完成）**：独立 `flux3` GenerationFacade，官方 BF16 蒸馏 16 步 flow-map 与 Base 50 步/CFG4；三模式 early + 联合 DiT、Qwen3-VL 8 层 20480 维文本、最多 10 图参考、原生 4K、bbox 生成/编辑、LoRA 推理、标准化组件清单和本地 `q4-mixed` 配方已接入。PUP 使用原生 Qwen3.5 混合 Gated DeltaNet/全注意力与视觉编码，默认开启，可显式 caption 模式绕过。Web 布局编辑器、最终 caption 元数据、CLI `--boxes` / `--prompt-mode` 已接通。定向 13 项测试、服务端 72 项、前端 typecheck/build/canvas-unit、CLI dry-run 和浏览器模型卡检查通过；完整 Metal 引擎为 459 通过、3 个既有 Z-Image/ERNIE 失败。官方权重尚未安装；注册表已切换到魔塔官方源，等待下载完成后执行真权重数值、热性能、4K/10 图 E2E、CUDA 验收，不能标满血验收 done。证据 `tests/parity/evidence/flux3-implementation-2026-11-23.json`。
 
 ### P5
 
 Flux1 / cogview / hidream / boogu / step1x / fibo 生成卡已从注册表删除（保留 `fibo-edit-rmbg`）。P5 剩余：`ernie_image`、`longcat`、`esrgan` 性能与 CUDA；旗舰质量栈转 FLUX 3 / ERNIE。LongCat BSA 要分别证明 Metal 和 CUDA。
+
+- **MiniMax H3 Image（2026-11-27，实现进树，真实权重验收未做）**：独立 `minimax_h3_image` GenerationFacade 已接入原生 Rust/MLX create/rewrite；固定 6 步 PDD、50 层 DiT、Qwen3-VL 50 层文本与 27 层视觉/DeepStack、最多 16 图参考、CPU MT19937 NormalFill16、FP32 分块 VAE、4MP 最小画布与官方缩放规则。DiT/文本逐层流式加载并预取，量化矩阵保留在共享 `LinearWeight`，产物含 6 步进度、取消和 edit lineage。注册采用 VisualInference BF16 分层 dense 包 + 本机 `q4-mixed` 配方，不下载预量化包。family 16 项、公共 Qwen3-VL 5 项、catalog 5 项、resolve 5 项测试及 CLI/server 构建通过；完整 Metal 引擎 480 通过、3 个既有 Z-Image/ERNIE 失败。权重未安装，真实分段 parity、create/edit E2E、4K、内存与 CUDA 均 pending，不能标 done。证据 `tests/parity/evidence/minimax-h3-image-implementation-2026-11-27.json`。
+
+- **ERNIE-Image SFT/Turbo（2026-11-22，Metal）**：原生 Mistral3 倒数第二层文本、可选 PE、36 层单流 DiT、32ch VAE + 2×2 patch/BN 已接入；SFT 50 步/CFG4、Turbo 8 步/CFG1，均使用魔塔 dense 源。PE/no-PE、负向词约束、取消、流式 PNG 预览、真实 rank-2 LoRA API/CLI 推理均已过。SFT 1024² 三轮热态 p50 `400.04s`，官方 Diffusers 参考 `401.68s`（比值 `0.9959`），热态峰值 `18.10GB`；任务 `e45ccdc3-…`、`49f8dd83-…`、`04668e09-…`。SFT/Turbo q4 曾派生并出图，随后按用户要求清理，不把现场能力或量化性能标为 passed。CUDA 未验收，矩阵不勾。证据 `tests/parity/evidence/ernie-image-product-2026-11-22.json`。
 
 - **Real-ESRGAN x4+（2026-11-20，Metal，实现与 E2E 已落地）**：`families/esrgan/` 按本机 `config.json` 严格加载 702 个 MLX OHWI FP16 张量，完成 23 个 RRDB、最近邻 x4、官方右/下 10px 反射填充、10px tile context、2× Lanczos 输出、取消/进度和 PNG lineage。独立 PyTorch FP32 参考前向 `max_abs=0.005783975`、`MSE=8.743e-7`；合成权重 6 项测试通过。真实 API 4×/tile16 任务 `aff95691-…` 输出 128×96（9 tiles），2×/tile0 任务 `c9ebfce6-…` 输出 64×48，均完成且 lineage 正确。热性能、峰值内存、CUDA 和矩阵勾选仍待做，不能据此把 family 标为全部验收完成。
 
@@ -181,12 +188,14 @@ SeedVR2 图像和视频超分。tiling、因果时间缓存、wavelet/LAB、ffmp
   - **断点续训 + 首轮流速优化（2026-11-21 晚，Metal）**：每个 checkpoint 旁落 `checkpoint-N.state.json`（step/iterations/preset）；resume 从 checkpoint 步位继续跑（不再从 0 重跑满），AdamW step 计数恢复（m/v 不持久化、显式注释），采样全程按 `(seed, step)` 确定性派生（epoch shuffle / caption dropout / sigma / eps），重启后 sigma 序列逐位一致；preset/iterations 不匹配、checkpoint 已训满、state 文件损坏均显式报错，无 state 的旧 checkpoint 记日志后 warm start。`ValueAndGrad` 按 token-grid 变体 hoist（batch 张量改闭包输入，不再每步重描 30 块图），去掉提前 eval；实测 ~9.5 → ~7.5 s/step（~21%）。E2E：6 步 run（`metadata.checkpoint_every` dev override）→ checkpoint-3 resume 只跑 step 4–6，step 4 loss 与不间断 run 逐位一致。证据 `tests/parity/evidence/zimage-lora-training-resume-e2e-2026-11-21.json`。
   - **关 checkpoint / 逐块 compile 已删（2026-11-21）**：两条 dev override 实测无收益后从训练路径移除。关 `mx.checkpoint`：loss 逐位一致但 52s→70s、峰值 78.2 GiB（开着 36.8 GiB）。逐块 `mx.compile`：loss 逐位一致但仅 ~4%。训练固定每块 `mx.checkpoint`、不 compile。证据 `tests/parity/evidence/zimage-lora-training-resume-e2e-2026-11-21.json`。训练结束日志含 `peak MLX memory … GiB`。
   - **训练中产物（2026-11-22）**：`loss_history.jsonl` 逐步落盘；`progress_every`/`checkpoint` 后用当前 adapter 推 `progress/step-NNNNN.png`（非致命失败）；artifacts API 中途扫 `adapters/` + 读 jsonl；UI 亦可从任务日志解析 loss/checkpoint（不重启也能看当前长跑）。各 ckpt 实测仍走注册后 verify；预览不含 DistillPatch companion。
-  - **仍缺（训练验收门）**：人脸检测/门禁真链路（`face_crop=on` 当前 fail loud）；loss/梯度按可训练 tensor 的证据文件；2500 步全长跑（1024² 约 5.2h 预估，按 7.5s/step）；CUDA 平台门；矩阵勾选。LoRA compute dtype（F32→BF16 + F32 master，需 parity）未做。在此之前不要把训练行标 done。
+  - **ERNIE SFT 原生训练（2026-11-22，Metal）**：按 DiffSynth `ERNIE-Image.sh` 落地 rank32、lr1e-4、`to_q/to_k/to_v/to_out.0`、36 块逐块 checkpoint；默认每图重复 50 次 ×5 epoch=250 步，按数据集大小计算有效总步数。VAE 顺序为 64ch `conv_out`→`quant_conv`→32ch mean→2×2 patchify→128ch BN，编码/解码 resnet 数分别为 2/3；Mistral 文本缓存不运行 PE。checkpoint 同时保存 LoRA、AdamW m/v 与确定性采样状态，safetensors 固定 CPU 读取后迁移训练设备。CPU/Metal 微模型逐因子梯度、冻结基座、3→6 步续训一致性及导出推理均通过。真实 3 图 1024²、6 步 dev 短训任务 `tsk_0597943e-…` 完成并写出 2 步预览；这不是完整配方长跑。Turbo 仅推理，训练 preset 提交显式 400。
+  - **ERNIE 真实续训（2026-11-22，Metal）**：从上述任务 `checkpoint-3.safetensors` 提交 `tsk_026f27f5-…`，仅执行 step 4–6；三步 loss 与首轮逐值一致，最终 adapter 与首轮 SHA-256 同为 `fb9bbc5ef15ec6e1ec4479cd2122171b6c46f7205d50893f3cc7fc7c8bca5743`。有效任务预设记录 `iterations=6/checkpoint_every=3`，不再是每图基数。训练、续训与独立 CLI 对照出图证据 `tests/parity/evidence/ernie-image-lora-training-2026-11-22.json`。
+  - **仍缺（训练验收门）**：Z-Image 人脸检测/门禁真链路（`face_crop=on` 当前 fail loud）；Z-Image 2500 步与 ERNIE 每图 250 步完整配方长跑；CUDA 平台门；矩阵勾选。LoRA compute dtype（F32→BF16 + F32 master，需 parity）未做。在此之前不要把训练行标 done。
 
 ### P10
 
 - **已做**：删除产品 Python（空 `backend/`、parity 脚本、桌面 thin uvicorn / venv bootstrap）。
-- **已过时表述**：旧「训练提交一律 501」仅适用于无 MLX feature 的构建；`mlx-metal` / `mlx-cuda` 构建下训练 API 可提交（当前仍是 probe，非产品完备）。
+- **已过时表述**：旧「训练提交一律 501」仅适用于无 MLX feature 的构建；`mlx-metal` / `mlx-cuda` 构建下训练 API 可提交。Z-Image 与 ERNIE SFT 已是真图训练管线，完整配方与平台门禁仍未全部完成。
 - 仍待：22 个 runtime family 达到发布要求后默认走满 Rust MLX；退役 `danmo-ggml-sys` / `native/third_party/ggml` / GGUF 安装逻辑（按矩阵，勿提前）。
 - 干净的 macOS Metal 和 Linux CUDA 安装、生成、升级各跑一遍（训练真图 E2E 过门后再把训练纳入安装验收）。
 

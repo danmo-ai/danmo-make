@@ -5,8 +5,11 @@ mod driver;
 mod ernie_image;
 mod esrgan;
 mod flux2;
+mod flux3;
 mod longcat_avatar;
 mod ltx25;
+#[cfg(feature = "mlx")]
+mod minimax_h3_image;
 mod qwen_image;
 pub mod seedvr2;
 mod wan;
@@ -89,6 +92,15 @@ const FAMILIES: &[FamilySpec] = &[
         schedulers: FLOW_MATCH,
     },
     FamilySpec {
+        id: "flux3",
+        media: Media::Image,
+        shape: Shape::GenerationFacade,
+        lora_inference: true,
+        structural_guide: false,
+        lora_training: false,
+        schedulers: &["flow_match_euler"],
+    },
+    FamilySpec {
         id: "qwen_image",
         media: Media::Image,
         shape: Shape::DitPipeline,
@@ -119,9 +131,9 @@ const FAMILIES: &[FamilySpec] = &[
         id: "ernie_image",
         media: Media::Image,
         shape: Shape::DitPipeline,
-        lora_inference: false,
+        lora_inference: true,
         structural_guide: false,
-        lora_training: false,
+        lora_training: true,
         schedulers: FLOW_MATCH,
     },
     FamilySpec {
@@ -165,6 +177,15 @@ const FAMILIES: &[FamilySpec] = &[
     FamilySpec {
         id: "minimax_h3",
         media: Media::Video,
+        shape: Shape::GenerationFacade,
+        lora_inference: false,
+        structural_guide: false,
+        lora_training: false,
+        schedulers: &[],
+    },
+    FamilySpec {
+        id: "minimax_h3_image",
+        media: Media::Image,
         shape: Shape::GenerationFacade,
         lora_inference: false,
         structural_guide: false,
@@ -216,6 +237,15 @@ const FAMILIES: &[FamilySpec] = &[
         lora_training: false,
         schedulers: &[],
     },
+    FamilySpec {
+        id: "qwen3_5",
+        media: Media::Assistant,
+        shape: Shape::GenerationFacade,
+        lora_inference: false,
+        structural_guide: false,
+        lora_training: false,
+        schedulers: &[],
+    },
 ];
 
 pub fn spec(family: &str) -> Option<&'static FamilySpec> {
@@ -228,6 +258,7 @@ pub fn all_specs() -> &'static [FamilySpec] {
 
 static FLUX2_FAMILY: flux2::Flux2Family = flux2::Flux2Family;
 static FLUX2_EDIT_FAMILY: flux2::Flux2EditFamily = flux2::Flux2EditFamily;
+static FLUX3_FAMILY: flux3::Flux3Family = flux3::Flux3Family;
 static QWEN_IMAGE_FAMILY: qwen_image::QwenImageFamily = qwen_image::QwenImageFamily;
 static QWEN_IMAGE_EDIT_FAMILY: qwen_image::QwenImageEditFamily = qwen_image::QwenImageEditFamily;
 static Z_IMAGE_FAMILY: z_image::ZImageFamily = z_image::ZImageFamily;
@@ -238,6 +269,9 @@ static ESRGAN_UPSCALE_FAMILY: esrgan::EsrganUpscaleFamily = esrgan::EsrganUpscal
 static SEEDVR2_VIDEO_UPSCALE_FAMILY: seedvr2::SeedVr2VideoUpscaleFamily =
     seedvr2::SeedVr2VideoUpscaleFamily;
 static LTX25_VIDEO_CREATE_FAMILY: ltx25::Ltx25VideoCreateFamily = ltx25::Ltx25VideoCreateFamily;
+#[cfg(feature = "mlx")]
+static MINIMAX_H3_IMAGE_FAMILY: minimax_h3_image::MiniMaxH3ImageFamily =
+    minimax_h3_image::MiniMaxH3ImageFamily;
 static LONGCAT_AVATAR_FAMILY: longcat_avatar::LongcatAvatarFamily =
     longcat_avatar::LongcatAvatarFamily;
 static WAN_VIDEO_CREATE_FAMILY: wan::WanVideoCreateFamily = wan::WanVideoCreateFamily;
@@ -270,6 +304,14 @@ pub fn run_family_lora_training(
             work_dir,
             progress,
         ),
+        "ernie_image" => ernie_image::train::run_ernie_image_full_training(
+            request,
+            bundle,
+            dataset,
+            resume_adapter,
+            work_dir,
+            progress,
+        ),
         _ => Err(crate::error::EngineError::GraphNotBuilt {
             family: family.into(),
             shape: "lora_training".into(),
@@ -282,6 +324,7 @@ pub fn driver(family: &str, action: crate::contract::Action) -> FamilyDriver {
     match (family, action) {
         ("flux2", Action::ImageCreate) => FamilyDriver::DitImage(&FLUX2_FAMILY),
         ("flux2", Action::ImageEdit) => FamilyDriver::Facade(&FLUX2_EDIT_FAMILY),
+        ("flux3", Action::ImageCreate | Action::ImageEdit) => FamilyDriver::Facade(&FLUX3_FAMILY),
         ("qwen_image", Action::ImageCreate) => FamilyDriver::DitImage(&QWEN_IMAGE_FAMILY),
         ("qwen_image", Action::ImageEdit) => FamilyDriver::Facade(&QWEN_IMAGE_EDIT_FAMILY),
         ("z_image", Action::ImageCreate) => FamilyDriver::DitImage(&Z_IMAGE_FAMILY),
@@ -294,6 +337,10 @@ pub fn driver(family: &str, action: crate::contract::Action) -> FamilyDriver {
         ("longcat_avatar", Action::VideoAvatar) => FamilyDriver::Facade(&LONGCAT_AVATAR_FAMILY),
         ("ltx25", Action::VideoCreate | Action::VideoEdit) => {
             FamilyDriver::Facade(&LTX25_VIDEO_CREATE_FAMILY)
+        }
+        #[cfg(feature = "mlx")]
+        ("minimax_h3_image", Action::ImageCreate | Action::ImageEdit) => {
+            FamilyDriver::Facade(&MINIMAX_H3_IMAGE_FAMILY)
         }
         ("ace_step", Action::AudioCreate | Action::AudioEdit | Action::AudioLm) => {
             FamilyDriver::Facade(&ACE_STEP_FAMILY)

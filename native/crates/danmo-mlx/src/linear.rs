@@ -225,6 +225,15 @@ impl LinearWeight {
         }
     }
 
+    pub fn async_eval(&self) -> Result<()> {
+        match &self.repr {
+            Repr::Dense(weight) => Array::async_eval_all(&[weight]),
+            Repr::Affine { packed, .. } => {
+                Array::async_eval_all(&[&packed.weight, &packed.scales, &packed.biases])
+            }
+        }
+    }
+
     /// Resident bytes: packed codes plus scales and biases for affine layers.
     /// LoRA factors are extra buffers and are included.
     pub fn nbytes(&self) -> usize {

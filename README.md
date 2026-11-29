@@ -1,351 +1,277 @@
+<div align="center">
+
 # Danmo Make
 
-Language: **English** | [中文](README_zh.md)
+**A local AI studio for images, video, and music — without the workflow wiring.**
 
-Local **image / video / audio** studio — **Rust + MLX** engine, **Vue 3** UI, **one-click** model registry. Not a node editor: open the app, pick a card, create. Production weights are **safetensors** at checkpoint dtype. The registry publishes one dense download per base model (`fp16` / `bf16` / `fp32`) plus a `q4-mixed` tier built on this machine by the shared quantizer. Missing capabilities **fail loud**.
+Open-source desktop and web creative suite powered by a native **Rust + MLX** engine. Generate and edit images, create videos with sound, compose music, train LoRAs, and manage every result in one local workspace.
 
-![Danmo Make — image composer, gallery, infinite canvas, video, models, audio](docs/media/readme/danmo-make-studio-carousel.gif)
+[Latest release](https://github.com/danmo-ai/danmo-make/releases/latest) · [Quick start](#quick-start) · [Features](#one-studio-for-the-whole-creative-flow) · [CLI & API](#cli-rest-api-and-coding-agents) · [Architecture](#architecture) · [中文](README_zh.md)
 
-Studio screenshots (live UI, 2026-11-19) — composer · gallery · canvas · video · registry · audio
+[![Release](https://img.shields.io/github/v/release/danmo-ai/danmo-make?label=release)](https://github.com/danmo-ai/danmo-make/releases/latest)
+[![Engine tests](https://github.com/danmo-ai/danmo-make/actions/workflows/engine-governance.yml/badge.svg)](https://github.com/danmo-ai/danmo-make/actions/workflows/engine-governance.yml)
+![Platforms](https://img.shields.io/badge/macOS_Metal_%7C_Linux_CUDA-native-blue)
 
-|                                                                            |                                                                   |
-| :------------------------------------------------------------------------: | :---------------------------------------------------------------: |
-| ![Image create + composer](docs/media/readme/readme-01-image-composer.png) | ![Model registry](docs/media/readme/readme-05-model-registry.png) |
-| ![Video gallery (LTX 2.5)](docs/media/readme/readme-04-video-gallery.png)  |                                                                   |
+<img src="docs/media/readme/danmo-make-studio-carousel.gif" alt="Danmo Make image composer, gallery, infinite canvas, video, model registry, and audio studio" width="100%">
 
-Product name: **Danmo Make**. Runtime ids stay `danqing-`*; CLIs are* `danmo-` ([AGENTS.md](AGENTS.md) → Naming boundary).
+</div>
 
----
+## Why Danmo Make?
 
-## Why Rust MLX (vs Python MLX & ComfyUI)
+Danmo Make is for creators who want a **finished local studio**, not another collection of scripts or a graph they have to assemble before creating.
 
-**Rust MLX** stack with a **native Rust** engine (`danqing-api` / `danmo-`* CLI → `danmo-engine` → `danmo-mlx`).  less runtime overhead on Apple Silicon and Linux CUDA.
+- **Image, video, and audio in one workspace.** Move from a prompt to an edit, an animation, or a soundtrack without switching tools.
+- **Native AI runtime, no Python serving stack.** Rust owns the API, task queue, model lifecycle, and MLX execution on Apple Silicon Metal or Linux NVIDIA CUDA.
+- **A real asset workflow, not an output folder.** Gallery, infinite canvas, generation lineage, reusable references, task logs, and persistent workspaces are built in.
+- **UI, REST API, and CLI share one engine.** Create interactively, automate a production job, or let a Coding Agent run the same typed requests without maintaining a second integration.
+- **Predictable model management.** Registry cards drive installation and expose supported actions. Dense safetensors keep checkpoint dtype; `q4-mixed` bundles are reproducible local derivatives. Missing capabilities fail loudly instead of silently falling back.
 
-### Measured vs Python MLX
+> **The short version:** open the app, choose a model card, and create. Keep your media local. Automate the same engine when you need to scale beyond the canvas.
 
-Apple Silicon Metal unless noted.
+## Quick start
 
-|                                            | **Danmo Make（Rust MLX）**                                                                                           | **Python MLX**                                                                                                              |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
-| **Install / runtime**                      | Single native binary (`danqing-api` **~22 MB** release build); **no** `pip`, **no** `runtime-venv` on first launch | macOS DMG **~318 MB** ([release asset](https://github.com/danmo-ai/danmo-make/releases)); dev `.venv` commonly **~1.2 GB**; |
-| **GPU memory (steady active, same model)** | Z-Image Turbo `mlx-q4` **768×1280**: **5.5 GB**                                                                    | **7.0 GB** (**~79%**)                                                                                                       |
-|                                            | Z-Image `mlx-q8`: **10.0 GB**                                                                                      | **12.4 GB** (**~88%**)                                                                                                      |
-| **Warm latency (p50, observational)**      | Flux2 Klein 4B `mlx-q4` create **1.54s**                                                                           | **2.24s** (**~69%** )                                                                                                       |
-|                                            | LTX 2.5 `mlx-q4` create **15.4s**                                                                                  | **17.7s** (**~87%**)                                                                                                        |
-| **Process model**                          | One long-lived **MLX executor** thread; compiled VAE decode, resident caches where parity allows                   | Python interpreter + per-request context; extra host churn                                                                  |
-| **Training**                               | Rust MLX LoRA trainer                                                                                              |                                                                                                                             |
+### macOS desktop — Apple Silicon
 
-### Studio product vs ComfyUI
+1. Download the latest arm64 `.dmg` from [GitHub Releases](https://github.com/danmo-ai/danmo-make/releases/latest).
+2. Open it and drag **Danmo Make.app** to Applications.
+3. Launch the app, open **Models**, install a model, and start creating.
 
-ComfyUI excels at **arbitrary node graphs** and the **custom-node ecosystem**. Danmo Make targets **daily production**: same queue, gallery, canvas, and API for image, video, and audio — without wiring checkpoints by hand.
+Release builds use Developer ID signing; notarization runs when Apple credentials are configured in CI. If Gatekeeper still shows a one-time prompt, choose **System Settings → Privacy & Security → Open Anyway**. See the [desktop guide](desktop/README.md).
 
-| | **Danmo Make (Rust MLX)** | **ComfyUI** |
-|---|---|---|
-| **Who it is for** | Creators who want a **finished studio** (desktop + SPA) | Tinkerers building **bespoke workflows** |
-| **UX** | Composer, bilingual registry, global queue, SSE task logs | Node canvas; quality depends on workflow JSON |
-| **Model setup** | Registry cards → download/install → create | Manual folders + often custom nodes per model family |
-| **Multimodal** | Image / video / audio / LoRA tabs in **one** app | Possible, but you assemble and maintain graphs |
-| **Assets** | SQLite gallery, infinite canvas, lineage edges | Typically separate folders / no built-in lineage |
-| **Apple Silicon** | **Native MLX Metal** in-process | Usually **PyTorch** (MPS/CUDA) or remote GPU |
-| **API** | Contract HTTP + `danmo-`* CLI sharing the engine | REST optional; not the default mental model |
-| **Flexibility** | Curated registry actions (`create`, `rewrite`, …); fail loud if unsupported | **Widest** third-party node surface |
+### Linux — NVIDIA CUDA
 
-**When to pick ComfyUI:** you need a specific community workflow or experimental nodes Danmo has not registered. **When to pick Danmo Make:** you want MLX-native speed, lower runtime footprint, and a product UI that stays in sync with closed-out families (Z-Image, Flux2 Klein, ACE-Step, LTX 2.5 — see [migration matrix](docs/rust_mlx_migration_matrix.json)).
-
-| | |
-|---|---|
-| **Contributors / coding agents** | [AGENTS.md](AGENTS.md) |
-| **Desktop (Tauri 2)** | [desktop/README.md](desktop/README.md) |
-| **Engine architecture** | [docs/engine_architecture.md](docs/engine_architecture.md) |
-| **Migration status (per model)** | [docs/rust_mlx_migration_matrix.json](docs/rust_mlx_migration_matrix.json) · [todo](docs/rust_mlx_migration_todo.md) |
-| **Releases** | [GitHub Releases](https://github.com/danmo-ai/danmo-make/releases) |
-
----
-
-## Features
-
-- **MLX runtime** — one long-lived executor thread owns generation; `Array`/`Device`/`Stream` are thread-affine. Metal and CUDA are separate build artifacts (`mlx-metal`, `mlx-cuda`); family math never branches on the chip.
-- **Safetensors weights** — dense tensors keep checkpoint dtype; affine int4/int8 stay packed in `LinearWeight`. LoRA is a shared residual (`y = Wx + scale·BAx`) for dense and packed linears.
-- **Families** — Z-Image (+ ControlNet union) and Flux2 Klein image create/rewrite are closed out on Metal; ACE-Step audio create/cover/repaint/lego/extract/complete runs on MLX; LTX 2.5 two-stage audio-video runs real tasks. Per-model/version/action status: [migration matrix](docs/rust_mlx_migration_matrix.json). Anything unbuilt stays visible and fails before it runs.
-- **Contract API** — Vue talks to `danqing-api` (`POST /api/images/generations` and the sibling routes).
-- **CLI** — `danmo-generate` / `danmo-edit` / `danmo-audio-generate` / `danmo-audio-edit` / `danmo-video-generate` / `danmo-video-edit` run generation without the HTTP server, sharing the same registry resolution and engine path.
-- **LoRA training (in progress)** — Rust MLX trainer with named presets (`turbo-sft` / `turbo-diff` / `base-face`), dataset wizard, and one-command register; currently a probe loop pending the full acceptance gate. There is no Python trainer.
-- **Global queue** — One serial worker for image / video / audio; SSE progress, priority, persistent logs.
-- **Studio UI** — Vue 3 + Vite + TypeScript + `@danqing/dq-ui`; Create / Gallery / Models / Settings; bilingual registry names.
-- **Infinite canvas** — Grid and canvas share one asset library; sessions, lineage edges, staging, composer bindings.
-- **Desktop apps** — macOS `.dmg`; Linux desktop / server tar.gz.
-
----
-
-## Requirements
-
-| Platform | Notes |
-|----------|--------|
-| **macOS (Apple Silicon)** | MLX Metal (`mlx-metal`) |
-| **Linux** | MLX CUDA (`mlx-cuda`; CUDA toolkit only needed to compile) |
-| **Rust** | stable toolchain (`rustup`) |
-| **RAM** | 32 GB+ recommended for large models |
-| **Node.js** | Frontend + desktop packaging |
-
-Missing backends or unsupported actions **fail loudly** — no silent CLI/model fallback.
-
----
-
-## Install from release (recommended)
-
-Download from [GitHub Releases](https://github.com/danmo-ai/danmo-make/releases). Windows packs are temporarily unsupported.
-
-### macOS (Apple Silicon) — `.dmg`
-
-Release builds are **Developer ID signed** (and notarized when Apple credentials are present in CI).
-
-1. Open the DMG and drag **Danmo Make.app** into Applications.
-2. Double-click to open — no quarantine workaround needed.
-
-If Gatekeeper still prompts once, use **System Settings → Privacy & Security → Open Anyway**. Details: [desktop/README.md](desktop/README.md).
-
-### Linux (x86_64 + NVIDIA) — thin server `.tar.gz`
-
-CI ships `danmo-make-linux-mlx-cuda-x86_64-<version>.tar.gz` (headless `danqing-api` + built UI, `mlx-cuda`). `./run.sh` starts that binary.
+Download a `danmo-make-linux-mlx-cuda-x86_64-*.tar.gz` server package when it is attached to the release, then run:
 
 ```bash
 tar -xzf danmo-make-linux-mlx-cuda-x86_64-*.tar.gz
 cd danmo-make-linux-mlx-cuda-x86_64-*
-
-# optional:
-# export DANQING_HTTP_HOST=0.0.0.0
-# export DANQING_HTTP_PORT=7800
-
 ./run.sh
 ```
 
-- UI / API: **http://127.0.0.1:7800** · docs **/docs**
+Open **http://127.0.0.1:7800**. The package contains the native `danqing-api` server and built web UI. Linux desktop AppImage/`.deb` packages can also be built locally. Windows desktop packaging is not wired yet.
 
-Linux **desktop** (AppImage / `.deb`) is packable locally (`make pack-linux-desktop`) but **not** attached by current CI.
+### Run from source
 
----
-
-## Quick start (from source)
-
-For contributors / local development. End users: use **Install from release** above.
-
-### Install (web)
+Requirements: stable Rust, Node.js/npm, CMake, Git submodules, and Apple Silicon macOS or Linux with the CUDA toolkit for compilation. **32 GB+ RAM is recommended for large models.**
 
 ```bash
 git clone --recurse-submodules https://github.com/danmo-ai/danmo-make.git
 cd danmo-make
-# Rust stable: https://rustup.rs/
-# Node.js for the Vue app
+make dev
 ```
 
-### Run (web)
+- Studio UI: **http://localhost:5800**
+- REST server: **http://127.0.0.1:7800**
+- Health check: **http://127.0.0.1:7800/api/system/health**
+- Interactive API docs: **http://127.0.0.1:7800/docs**
+
+`make dev` selects `metal,mlx-metal` on macOS and `mlx-cuda` on Linux. Use `make stop` to stop both development processes.
+
+### Generate from the terminal
+
+After installing `z-image-turbo` in the workspace:
 
 ```bash
-make dev      # danqing-api (:7800) + Vite HMR (:5800)
-# make start / make stop
+cargo run --manifest-path native/Cargo.toml -p danmo-cli \
+  --features mlx-metal --bin danmo-generate -- \
+  --model z-image-turbo --prompt "a red apple on a white table" \
+  --size 512x512 --steps 4 --seed 1 --output out/apple.png
 ```
 
-- UI: **http://localhost:5800** (proxies `/api` → :7800)
-- API: **http://127.0.0.1:7800/api/system/health**
+On Linux, replace `mlx-metal` with `mlx-cuda`. Every CLI supports `--help`.
 
-The API build that serves macOS is `--features metal,mlx-metal`; Linux CUDA is `--features mlx-cuda`.
+## One studio for the whole creative flow
 
-### Run (CLI)
+| Area | What you can do |
+|---|---|
+| **Image creation** | Text-to-image, instruction/reference editing, inpainting, outpainting, upscaling, LoRA adapters, and Z-Image ControlNet structural guides |
+| **Video creation** | Text-to-video and image-to-video with LTX 2.5, including its two-stage audio-video pipeline |
+| **Music & audio** | ACE-Step text-to-music, cover, repaint, lego, extract, and complete workflows with lyrics and musical controls |
+| **LoRA workflows** | Use downloaded or user LoRAs; Rust MLX trainers for Z-Image and ERNIE-Image SFT include datasets, checkpoints, deterministic resume, export, and registration, while full-length and CUDA gates continue |
+| **Infinite canvas** | Arrange references and results, branch ideas, preserve lineage, and send canvas assets back into creation |
+| **Asset library** | Persistent SQLite gallery and workspace, shared by grid and canvas views |
+| **Task control** | A global generation queue, priorities, cancellation, SSE progress, persistent logs, and diagnostics |
+| **Image production** | Full generation recipes, explicit multi-prompt batches with seed policies, persistent cancel/retry, favorites, comparison, batch upscale, and ZIP export with a complete JSON manifest |
+| **Model registry** | Bilingual model cards, curated actions, dense downloads, and local `q4-mixed` conversion |
+| **Desktop & web** | Tauri 2 desktop shell plus a Vue 3 web studio over the same local service |
 
-The `danmo-*` tools create without the HTTP server. Sources are file paths; `--lora` accepts a file path, a user LoRA id from `{workspace}/config/user_loras.json`, or a registry card, with optional `:weight`.
+<div align="center">
+<table>
+  <tr>
+    <td><img src="docs/media/readme/readme-01-image-composer.png" alt="Image creation and composer"></td>
+    <td><img src="docs/media/readme/readme-02-image-gallery.png" alt="Persistent image gallery"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/media/readme/readme-03-infinite-canvas.png" alt="Infinite canvas with generation lineage"></td>
+    <td><img src="docs/media/readme/readme-04-video-gallery.png" alt="LTX video creation and gallery"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/media/readme/readme-05-model-registry.png" alt="Model registry and local installation"></td>
+    <td><img src="docs/media/readme/readme-06-audio-gallery.png" alt="ACE-Step audio creation and gallery"></td>
+  </tr>
+</table>
+</div>
+
+## CLI, REST API, and Coding Agents
+
+The UI, HTTP routes, and `danmo-*` commands converge on `danmo_engine::engine_request` and `Engine::execute`. CLI execution is synchronous and writes files directly; it does not create gallery assets or enter the HTTP queue.
+
+| Creation CLI | REST route |
+|---|---|
+| `danmo-generate` | `POST /api/images/generations` |
+| `danmo-edit` | `POST /api/images/edits` |
+| `danmo-video-generate` | `POST /api/videos/generations` |
+| `danmo-video-edit` | `POST /api/videos/edits` |
+| `danmo-audio-generate` | `POST /api/audios/generations` |
+| `danmo-audio-edit` | `POST /api/audios/edits` |
+
+Each creation CLI accepts the corresponding REST JSON body and emits automation-friendly output:
 
 ```bash
-cargo run --manifest-path native/Cargo.toml -p danmo-cli --features mlx-metal --bin danmo-generate -- \
-  --model z-image-turbo --prompt "a red apple" --output out.png
+native/target/debug/danmo-generate \
+  --request-json '{"model":"z-image-turbo","prompt":"a red apple","size":"512x512","steps":4,"seed":1,"n":1}' \
+  --output out/agent-apple.png --json
 
-cargo run --manifest-path native/Cargo.toml -p danmo-cli --features mlx-metal --bin danmo-edit -- \
-  --model flux2-klein-4b --operation rewrite --source-image in.png \
-  --prompt "make the apple green" --output out.png
+# Validate request mapping without loading model weights:
+native/target/debug/danmo-generate \
+  --request-file request.json --output out/dry-run.png --dry-run
 ```
 
-Every binary supports `--help`.
+Use `--request-file -` for stdin. Explicit flags override JSON fields. Sources are absolute or workspace-relative paths rather than gallery asset IDs. The [Coding Agent functional-test guide](docs/cli_agent_testing.md) includes contract checks, failure cases, and real-generation acceptance steps for all six commands.
 
-### Dev ports (Danmo line)
+Remote HTTP clients authenticate with `Authorization: Bearer` using `DANQING_HTTP_API_KEY`; loopback clients skip authentication. The `/mcp/` route and `danqing-mcp` binary are **not** part of this build.
 
-| Product | Backend | Frontend |
-|---------|---------|----------|
-| **Make (this repo)** | 7800 | 5800 |
-| Work (Teams) | 7801 | 5801 |
-| Inbox (Mail) | 7802 | 5802 |
+### REST surface
 
-Override: `DQ_BACKEND_PORT`, `DQ_FRONTEND_PORT`.
+| Area | Endpoints |
+|---|---|
+| Images | `POST /api/images/generations`, `/edits`, `/upscales`; `GET/POST /api/images/batches`, `GET /api/images/batches/{id}`, `/cancel`, `/retry` |
+| Videos | `POST /api/videos/generations`, `/edits`, `/upscales` |
+| Audio | `POST /api/audios/generations`, `/edits`, `/lm` |
+| Tasks | `GET/PATCH/DELETE /api/tasks/{id}`, SSE `/stream`, `/diagnose` |
+| Assets & canvas | `/api/assets`, `PATCH /api/assets/{id}`, `POST /api/assets/export`, `/api/canvas/sessions` |
+| Models | `/api/models`, `/api/registry` |
+| LoRA training | `/api/loras/training/*`, `/api/datasets/*` |
+| System | `/api/system/health`, `/api/settings/*` |
 
-### Pack desktop / server (from source)
+## Model support, with explicit status
 
-```bash
-make pack-macos-desktop    # .app / .dmg
-make pack-linux-desktop    # AppImage / .deb (local)
-make pack-linux-server     # headless danqing-api + UI
-```
+Danmo Make does not treat a registry card as proof that an action is implemented. Availability is checked per model family and action; unsupported paths return an error.
 
-Windows desktop pack is not wired. Details: [desktop/README.md](desktop/README.md).
+| Family | Current MLX path |
+|---|---|
+| **Z-Image / Z-Image-Turbo** | Image create/edit, ControlNet union, LoRA inference, and Rust MLX LoRA training |
+| **ERNIE-Image / Turbo** | SFT 50-step and Turbo 8-step generation, prompt enhancement, streamed previews, and LoRA inference; SFT also trains LoRAs through the native DiffSynth-aligned recipe, while Turbo is inference-only |
+| **Flux2 Klein 4B / 9B** | Image create and rewrite on Metal, with dense and locally derived quantized bundles |
+| **FLUX 3 Image Klein / Base** | 16-step distilled and 50-step CFG generation, local prompt upsampling, up to 10 references, visual bounding-box layout/editing, native 4K, and LoRA inference; real-weight acceptance is still pending |
+| **ACE-Step 1.5** | Music generation, cover, repaint, lego, extract, and complete |
+| **LTX 2.5** | Two-stage audio-video create and image-to-video animate |
+| **Other registry families** | Qwen Image, Wan, MiniMax, LongCat Avatar, and others remain subject to their individual migration status |
 
----
+See the [migration and acceptance ledger](docs/rust_mlx_migration_todo.md) and [parity evidence](tests/parity/evidence/) for exact gates. Metal and CUDA are separate acceptance targets; quantized tiers are not marked as performance-gated without evidence.
 
-## Data layout
+## Why Rust + MLX?
 
-| Path | Role |
-|------|------|
-| `~/.danmo-make/` | Control plane: workspace pointer, app config, logs, `api.port` |
-| `{workspace}/config/` | Runtime `models_registry.json`, user LoRAs (seeded from `default_config/`) |
-| `{workspace}/models/` | Weights / LoRAs (safetensors bundles) |
-| `{workspace}/outputs/` | Generations |
-| `{workspace}/db/studio.db` | Tasks + assets (SQLite WAL) |
+The native stack is more than a packaging choice:
 
-Dev (`make dev`, no pointer): media root can stay the repo (`./models`, `./outputs`, …); control plane is still `~/.danmo-make`.
+- **One long-lived MLX executor** owns arrays, streams, compiled functions, and model caches; HTTP and Tokio threads exchange plain data rather than thread-affine MLX values.
+- **Production safetensors preserve checkpoint dtype.** Packed affine weights remain packed inside `LinearWeight`; LoRA uses the shared residual path for dense and quantized linears.
+- **Reproducible local quantization.** A derived bundle records its recipe, recipe hash, and dense-source layout digest so stale conversions fail with a rebuild instruction.
+- **Shared, family-neutral engine layers.** Registry resolution, typed requests, pipelines, weight loading, persistence, CLI, and HTTP adapters do not fork model behavior by host.
 
-Override control plane: `DANQING_USER_DATA_DIR`.
+### Observed comparisons
 
----
+Same-model Apple Silicon Metal observations against the previous Python MLX path:
 
-## Agent / MCP
+| Workload | Danmo Make — Rust MLX | Python MLX baseline | Observed ratio |
+|---|---:|---:|---:|
+| Z-Image Turbo `mlx-q4`, 768×1280 — steady active memory | **5.5 GiB** | 7.0 GiB | **80%** |
+| Z-Image `mlx-q8` — steady active memory | **10.2 GiB** | 11.5 GiB | **89%** |
+| Flux2 Klein 4B `mlx-q4` create — warm p50 | **1.54 s** | 2.24 s | **69%** |
+| LTX 2.5 `mlx-q4` create — warm p50 | **15.4 s** | 17.7 s | **87%** |
 
-The streamable HTTP route `/mcp/` and `bin/danqing-mcp` are not in this build. Settings can still store a separate MCP key. Agents talk to the HTTP API. Loopback skips auth; a remote client needs `Authorization: Bearer` with the HTTP key from **Settings → Integrations** (`DANQING_HTTP_API_KEY`).
+These are local observations, not universal performance promises. Hardware, model version, action, and warm/cold state matter. Methodology and raw results live in [parity evidence](tests/parity/evidence/), including Z-Image [q4](tests/parity/evidence/zimage-q4-warm-gate-2026-11-18.json) / [q8](tests/parity/evidence/zimage-q8-warm-gate-2026-11-18.json) gates, [Flux2 warm measurements](tests/parity/evidence/flux2-installed-e2e-warm-2026-11-19.json), and [LTX 2.5 acceptance](tests/parity/evidence/ltx25-acceptance-2026-11-19.json).
 
----
+### Danmo Make or ComfyUI?
 
-## Studio ↔ model `actions`
+ComfyUI is an excellent choice for arbitrary node graphs, experimental workflows, and its broad custom-node ecosystem. Danmo Make optimizes for a different starting point: a curated, local production studio with model installation, media assets, queueing, canvas, API, and CLI already connected.
 
-Tabs only list models that declare the required registry action (seeded from `default_config/models_registry.json`).
-
-### Image
-
-| Tab | Registry action | API |
-|-----|-----------------|-----|
-| Text-to-image | `create` | `POST /api/images/generations` |
-| Instruct / reference edit | `rewrite` | `POST /api/images/edits` |
-| Inpaint | `retouch` | `POST /api/images/edits` |
-| Outpaint | `extend` | `POST /api/images/edits` |
-| Upscale | `upscale` | `POST /api/images/upscales` |
-
-Structural guide (ControlNet union) is wired for Z-Image; a guide on a family without the capability fails loud.
-
-### Video
-
-| Tab | Registry action | API |
-|-----|-----------------|-----|
-| Text-to-video | `create` | `POST /api/videos/generations` |
-| Image-to-video | `animate` | `POST /api/videos/edits` |
-
-LTX 2.5 runs real two-stage audio-video tasks; Wan / MiniMax / LongCat Avatar are still migrating — unbuilt actions fail loud.
-
-### Audio
-
-| Action | API |
-|--------|-----|
-| Text-to-music (`create`) | `POST /api/audios/generations` |
-| Cover / repaint / lego / extract / complete | `POST /api/audios/edits` |
-
-### Infinite canvas (short)
-
-Create → **Canvas** view: import (`I`), generate into staging (`S` snap), lineage edges (`E` / `Y` / `G`). Sessions via `/api/canvas/sessions`. See [AGENTS.md](AGENTS.md) for the full shortcut table.
-
----
-
-## Project layout
-
-```
-danmo-make/
-├── native/               # Rust workspace: danqing-api, engine, danmo-cli, danmo-mlx bindings
-├── frontend/             # Vue 3 SPA
-├── desktop/              # Tauri 2 shell
-├── default_config/       # factory registry / presets / locales
-├── scripts/              # pack and dev
-├── docs/
-└── out/                  # build artifacts (gitignored)
-```
-
----
+| Choose | When you want |
+|---|---|
+| **Danmo Make** | A finished multimodal app, native MLX execution, local asset lineage, and automation without building a workflow graph |
+| **ComfyUI** | Maximum graph-level control and access to community nodes or experimental pipelines not registered in Danmo Make |
 
 ## Architecture
 
+```text
+Vue 3 studio / Tauri 2 desktop / danmo-* CLI
+                    │
+          HTTP adapters or direct CLI host
+                    │
+       ResolvePort / ArtifactSink / RunObserver
+                    │
+       Engine → Session → DiT / Facade pipeline
+                    │
+          Family driver + shared components
+                    │
+       MLX executor → mlx-c → MLX C++ runtime
+                    │
+             Metal or CUDA
 ```
-Vue / danmo-* CLI
-  ↓ HTTP or direct host
-danqing-api adapters / danmo-cli host
-  ↓ Engine ports (ResolvePort / ArtifactSink / RunObserver)
-Engine → Session → shared DiT / Facade pipeline
-  ↓ one factory in families/mod.rs
-Family session
-  ↓ common components → runtime (MLX executor)
-danmo-mlx → danmo-mlx-sys → mlx-c → MLX C++ → Metal or CUDA
-```
 
-One process owns one long-lived MLX executor thread; weights, compiled closures, and the model cache live on it. Standard DiT phases are resolve → load → encode → schedule → infer → decode → persist. `pipeline`, `session`, `common`, `runtime`, and `weights` are family-neutral and guard-tested; families never import each other. A new family is a registry entry, `families/<id>/`, one factory row, and matrix rows — nothing else. Principles: [docs/engine_architecture.md](docs/engine_architecture.md).
+The server is the Rust `danqing-api` binary; there is no Python API server or Python trainer. Standard DiT phases are `resolve → load → encode → schedule → infer → decode → persist`. Families do not import each other, and shared pipeline/session/runtime/weight code stays family-neutral.
 
----
+Read the [engine architecture](docs/engine_architecture.md) for execution contracts, cache identity, quantization layout, and runtime invariants.
 
-## Release artifacts (CI)
+## Workspace and configuration
 
-Tag `v*` → [`.github/workflows/release.yml`](.github/workflows/release.yml).
+| Path | Purpose |
+|---|---|
+| `~/.danmo-make/` | Control plane: workspace pointer, app configuration, logs, API port |
+| `{workspace}/config/` | Runtime registry, presets, and user LoRAs |
+| `{workspace}/models/` | Dense and locally derived safetensors bundles |
+| `{workspace}/outputs/` | Generated media |
+| `{workspace}/db/studio.db` | Tasks and assets in SQLite WAL mode |
 
-| Platform            | CI artifact                                      |
-| ------------------- | ------------------------------------------------ |
-| macOS Apple Silicon | `.dmg`                                           |
-| Linux x86_64        | `danmo-make-linux-mlx-cuda-*.tar.gz`             |
-| Windows             | `make pack-windows-sidecar` (not attached by CI) |
+Useful overrides:
 
 ```bash
-make pack-macos-desktop      # mlx-metal
-make pack-linux-desktop    # mlx-cuda (local)
-make pack-linux-server     # mlx-cuda headless tar.gz
-make pack-mlx-sidecar      # release danqing-api sidecar (mlx-metal / mlx-cuda)
-```
-
----
-
-## Configuration
-
-**App settings** — under the control plane / workspace (`~/.danmo-make/…` or `{workspace}/config/.app_config.json`): language, theme, default model, memory limit, queue policy, integration API keys.
-
-**Registry** — `default_config/models_registry.json` (`schema_version: 3`). A version is `kind: dense` (`fp16` / `bf16` / `fp32`, the only download) or `kind: derived` (`q4-mixed`, built locally from the dense base by `default_config/quant_recipes/<id>.json`). No pre-quantized package is downloaded, and a registry label is not evidence of tensor dtype (production loads checkpoint dtype).
-
-**Useful env**:
-
-```bash
+DANQING_WORKSPACE=/path/to/workspace
+DANQING_USER_DATA_DIR=~/.danmo-make
+DANQING_REGISTRY=default_config/models_registry.json
+DANQING_DB=db/studio.db
 DANQING_HTTP_HOST=127.0.0.1
 DANQING_HTTP_PORT=7800
-DANQING_DB=db/studio.db
-DANQING_REGISTRY=default_config/models_registry.json
-DANQING_WORKSPACE=/path/to/workspace
 ```
 
----
+The frontend development port defaults to `5800`; override product ports with `DQ_FRONTEND_PORT` and `DQ_BACKEND_PORT`.
 
-## Development
+## Build, test, and contribute
 
-| Command | Purpose |
-|---------|---------|
-| `make dev` / `stop` | `danqing-api` + Vite |
-| `make dev-desktop` | Tauri + Vite (`SKIP_BACKEND=1` if API already up) |
-| `make frontend-build` | → `out/frontend/dist/` |
-| `make test` | `cargo test` for the workspace |
-| `cargo test --manifest-path native/Cargo.toml -p danmo-engine --features mlx-metal --lib` | Engine tests (Metal) |
-| `make clean` | `cargo clean` and remove `out/` |
+```bash
+make test                # Rust workspace tests
+make lint                # rustfmt check
+make frontend-typecheck
+make frontend-build
+make frontend-canvas-unit
 
----
+make pack-macos-desktop  # macOS .app / .dmg
+make pack-linux-desktop  # Local AppImage / .deb
+make pack-linux-server   # Headless server + web UI tar.gz
+make pack-mlx-sidecar    # Release danqing-api binary
+```
 
-## API overview
+Start with [AGENTS.md](AGENTS.md) for repository conventions, backend features, verification commands, and CLI rules. Issues and pull requests are welcome; please keep unsupported-capability errors explicit and include evidence when changing model acceptance status.
 
-| Area | Endpoints |
-|------|-----------|
-| Images | `POST /api/images/generations` \| `edits` \| `upscales` |
-| Videos | `POST /api/videos/generations` \| `edits` \| `upscales` |
-| Audios | `POST /api/audios/generations` \| `edits` |
-| Tasks | `GET/PATCH/DELETE /api/tasks/{id}`, SSE `…/stream`, `…/diagnose` |
-| Assets / canvas | `/api/assets`, `/api/canvas/sessions` |
-| Models | `/api/models`, `/api/registry` |
-| Training | `/api/loras/training/*`, `/api/datasets/*` |
-| System | `/api/system/health`, `/api/settings/*` |
+### Documentation map
 
-Interactive docs: **http://localhost:7800/docs**
-
----
+| Resource | Contents |
+|---|---|
+| [Desktop guide](desktop/README.md) | Tauri development, packaging, signing, and notarization |
+| [Engine architecture](docs/engine_architecture.md) | Runtime, engine ports, weights, LoRA, and server integration |
+| [CLI agent testing](docs/cli_agent_testing.md) | REST-shaped CLI requests and functional acceptance recipes |
+| [Migration ledger](docs/rust_mlx_migration_todo.md) | Remaining model/runtime gates and dated implementation evidence |
+| [Releases](https://github.com/danmo-ai/danmo-make/releases) | Desktop/server artifacts and release history |
 
 ## License
 

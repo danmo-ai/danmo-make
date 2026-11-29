@@ -164,6 +164,66 @@ fn merge_chat_template(
 ///
 /// Parses `json` on every call. Callers that encode many strings should
 /// [`parse_tokenizer_json`] once and use [`tokenize_plain_parsed`].
+pub(crate) fn decode_plain(json: &str, ids: &[i32]) -> Result<String, WeightError> {
+    let value = parse_tokenizer_json(json)?;
+    let vocab = value
+        .pointer("/model/vocab")
+        .and_then(Value::as_object)
+        .ok_or_else(|| WeightError::NotBuilt("tokenizer model.vocab is missing".into()))?;
+    let mut reverse = HashMap::new();
+    for (token, id) in vocab {
+        if let Some(id) = id.as_i64() {
+            reverse.insert(id as i32, token.clone());
+        }
+    }
+    if let Some(added) = value.get("added_tokens").and_then(Value::as_array) {
+        for token in added {
+            if let (Some(id), Some(text)) = (
+                token.get("id").and_then(Value::as_i64),
+                token.get("content").and_then(Value::as_str),
+            ) {
+                reverse.insert(id as i32, text.to_string());
+            }
+        }
+    }
+    let mut byte_map = HashMap::new();
+    for byte in 0..=255u8 {
+        byte_map.insert(crate::common::bpe::byte_token(byte), byte);
+    }
+    let special: std::collections::HashSet<String> = value
+        .get("added_tokens")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|token| {
+            token
+                .get("content")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .collect();
+    let mut bytes = Vec::new();
+    for id in ids {
+        let Some(token) = reverse.get(id) else {
+            return Err(WeightError::NotBuilt(format!(
+                "tokenizer has no token for id {id}"
+            )));
+        };
+        if special.contains(token) {
+            continue;
+        }
+        for ch in token.chars() {
+            if let Some(byte) = byte_map.get(&ch) {
+                bytes.push(*byte);
+            } else {
+                let mut encoded = [0u8; 4];
+                bytes.extend_from_slice(ch.encode_utf8(&mut encoded).as_bytes());
+            }
+        }
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 pub(crate) fn tokenize_plain(
     json: &str,
     prompt: &str,
@@ -185,11 +245,20 @@ pub(crate) fn tokenize_plain_parsed(
     prompt: &str,
     vocab_size: i64,
 ) -> Result<Vec<i32>, WeightError> {
+    tokenize_plain_parsed_with_limit(value, prompt, vocab_size, 2048)
+}
+
+pub(crate) fn tokenize_plain_parsed_with_limit(
+    value: &Value,
+    prompt: &str,
+    vocab_size: i64,
+    max_tokens: usize,
+) -> Result<Vec<i32>, WeightError> {
     if value.get("encoding").and_then(|item| item.as_str()) == Some("bytes") {
         return tokenize_bytes(prompt, vocab_size);
     }
     if value.get("model").is_some() {
-        return tokenize_bpe(value, prompt, vocab_size, false, false, 2048);
+        return tokenize_bpe(value, prompt, vocab_size, false, false, max_tokens);
     }
     Err(WeightError::NotBuilt(
         "plain tokenize needs a BPE tokenizer.json".into(),

@@ -335,38 +335,45 @@ export function useStudioGallery(
     }
   }
 
-  async function deleteItem(item: GalleryItem) {
+  async function deleteItem(item: GalleryItem): Promise<boolean> {
+    return deleteItems([item]);
+  }
+
+  async function deleteItems(items: GalleryItem[]): Promise<boolean> {
+    if (items.length === 0) return false;
     try {
-      await confirm($tt('gallery.confirmDelete'), $tt('gallery.confirmDeleteTitle'), { type: 'warning' });
-      await api.gallery.deleteImage(item.path);
-      toast.success($tt('gallery.deleted'));
-      removeItemsByPath([item.path]);
+      if (items.length === 1) {
+        await confirm($tt('gallery.confirmDelete'), $tt('gallery.confirmDeleteTitle'), {
+          type: 'warning',
+        });
+      } else {
+        await confirm(
+          $tt('gallery.batchDeleteConfirm', { count: items.length }),
+          $tt('gallery.confirmDeleteTitle'),
+          { type: 'warning' },
+        );
+      }
+      const paths = items.map((it) => it.path);
+      if (paths.length === 1) {
+        await api.gallery.deleteImage(paths[0]);
+        toast.success($tt('gallery.deleted'));
+      } else {
+        await api.gallery.batchDeleteImages(paths);
+        toast.success($tt('gallery.batchDeleted', { count: paths.length }));
+      }
+      removeItemsByPath(paths);
+      return true;
     } catch (e) {
       if (e !== 'cancel') {
         console.error('Delete failed:', e);
         toast.error($tt('gallery.batchDeleteFailed'));
       }
+      return false;
     }
   }
 
-  async function batchDeleteSelected() {
-    if (selectedItems.value.length === 0) return;
-    try {
-      await confirm(
-        $tt('gallery.batchDeleteConfirm', { count: selectedItems.value.length }),
-        $tt('gallery.confirmDeleteTitle'),
-        { type: 'warning' }
-      );
-      const paths = selectedItems.value.map((it) => it.path);
-      await api.gallery.batchDeleteImages(paths);
-      toast.success($tt('gallery.batchDeleted', { count: paths.length }));
-      removeItemsByPath(paths);
-    } catch (e) {
-      if (e !== 'cancel') {
-        console.error('Batch delete failed:', e);
-        toast.error($tt('gallery.batchDeleteFailed'));
-      }
-    }
+  async function batchDeleteSelected(): Promise<boolean> {
+    return deleteItems(selectedItems.value);
   }
 
   watch([filterTime, filterModels, searchText], () => {
@@ -404,6 +411,7 @@ export function useStudioGallery(
     selectAllLoaded,
     handleCardClick,
     deleteItem,
+    deleteItems,
     batchDeleteSelected,
     clearSelection,
   };

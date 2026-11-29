@@ -13,10 +13,10 @@ use super::super::lm_prompt::{
     build_lm_prompt_uncond_with_cot, build_lm_prompt_with_cot, build_phase1_prompt, AcePrompt,
     LmMode, AUDIO_CODE_BASE, TOKEN_IM_END, TOKEN_THINK_END,
 };
-use super::super::lm_sample::{sample_top_k_p, XorShift64};
 use super::super::lyrics::is_instrumental_lyrics;
 use super::super::token_decode::Decoder;
 use super::super::{LmOutput, LmRequest};
+use crate::common::lm_sample::{sample_top_k_p, XorShift64};
 use crate::common::qwen3::mlx::{self, LmCache};
 use crate::common::qwen3::{self, Qwen3Config};
 use crate::weights::{MlxWeights, WeightDtype, WeightError};
@@ -707,7 +707,7 @@ mod tests {
         let root = std::env::var("DANQING_WORKSPACE")
             .map(PathBuf::from)
             .unwrap_or_else(|_| PathBuf::from("/Users/nil.luo/Workspace/studio-workspace"));
-        let bundle = root.join("models/Audio/acestep-v15-xl-sft");
+        let bundle = root.join("models/Audio/acestep-v15-xl-sft-fp16");
         if bundle
             .join("acestep-5Hz-lm-1.7B/model.safetensors")
             .is_file()

@@ -13,10 +13,27 @@ use std::process::Command;
 pub fn decode_file_rgb(path: &Path) -> Result<(Vec<u8>, u32, u32), String> {
     let bytes =
         std::fs::read(path).map_err(|error| format!("source image {}: {error}", path.display()))?;
-    if let Some((rgb, width, height)) = super::png::decode_rgb(&bytes) {
+    decode_rgb(&bytes)
+}
+
+pub fn decode_rgb(bytes: &[u8]) -> Result<(Vec<u8>, u32, u32), String> {
+    if let Some((rgb, width, height)) = super::png::decode_rgb(bytes) {
         return Ok((rgb, width, height));
     }
-    decode_with_ffmpeg(path)
+    let id = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_nanos())
+        .unwrap_or(0);
+    let directory =
+        std::env::temp_dir().join(format!("danmo-image-decode-{}-{id}", std::process::id()));
+    std::fs::create_dir_all(&directory)
+        .map_err(|error| format!("create {}: {error}", directory.display()))?;
+    let path = directory.join("input.image");
+    let result = std::fs::write(&path, bytes)
+        .map_err(|error| format!("write {}: {error}", path.display()))
+        .and_then(|()| decode_with_ffmpeg(&path));
+    let _ = std::fs::remove_dir_all(&directory);
+    result
 }
 
 fn decode_with_ffmpeg(path: &Path) -> Result<(Vec<u8>, u32, u32), String> {
