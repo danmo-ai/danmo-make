@@ -59,7 +59,8 @@ while IFS= read -r subject; do
     continue
   fi
   notes+="- ${subject}"$'\n'
-done < <(git -C "$ROOT" log "$range" --pretty=format:%s --no-merges)
+# tformat adds a trailing newline so the last subject is not dropped by `read`.
+done < <(git -C "$ROOT" log "$range" --pretty=tformat:%s --no-merges)
 if [[ -z "$notes" ]]; then
   body="Release v${version}."
 elif [[ -n "$prev" ]]; then
