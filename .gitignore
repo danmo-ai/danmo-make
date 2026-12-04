@@ -50,3 +50,6 @@ node_modules/
 # Rust
 /target/
 Cargo.lock
+# Local native build scratch (cargo target + vendored upstream checkouts)
+/native/target/
+/native/third_party/

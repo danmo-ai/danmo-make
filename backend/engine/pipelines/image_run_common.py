@@ -1167,8 +1167,8 @@ def image_vae_decode(pipeline,
         apply_flux2_latent_preprocess_if_enabled,
         create_loaded_vae_decoder,
         load_vae_weight_dict,
-        read_vae_dir_config,
         release_vae_decoder_memory,
+        resolve_vae_bundle_config,
         reshape_packed_latents_to_nchw,
         vae_forward_to_pil,
         vae_output_to_uint8_hwc,
@@ -1177,7 +1177,7 @@ def image_vae_decode(pipeline,
 
     bundle_root = _local_bundle_root_fn(pipeline._project_root, entry, version_key)
     vae_dir = (bundle_root / "vae") if bundle_root else None
-    vae_cfg, scaling_factor, shift_factor = read_vae_dir_config(vae_dir)
+    vae_cfg, scaling_factor, shift_factor = resolve_vae_bundle_config(vae_dir, ctx=ctx)
     latents = reshape_packed_latents_to_nchw(latents)
 
     vae_cls = str(vae_cfg.get("_class_name") or "")

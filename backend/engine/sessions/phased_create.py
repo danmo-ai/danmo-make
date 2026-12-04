@@ -132,8 +132,9 @@ def _run_image_infer_persist(
         if decode_fn is not None:
             image = decode_fn(resolved, latents, edit_ctx=ctx)
             emit_post_progress(ctx.on_progress, n_steps=len(ctx.timesteps), within_post=0.5)
-            return traced_persist(resolved, persist_fn, ctx, image)
-        return traced_persist(resolved, persist_fn, ctx, latents)
+            # persist_fn is bound session_persist(image|latents); do not pass ctx again.
+            return traced_persist(resolved, persist_fn, image)
+        return traced_persist(resolved, persist_fn, latents)
     finally:
         cleanup = getattr(ctx, "structural_cleanup", None)
         if cleanup is not None:

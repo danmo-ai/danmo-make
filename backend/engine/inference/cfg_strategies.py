@@ -97,7 +97,13 @@ class BatchedCfgStrategy:
         cfg_renorm: bool = False,
         cfg_renorm_min: float = 0.0,
     ) -> Any:
-        if uncond_kwargs is None or uncond_kwargs.get("txt_embeds") is None:
+        # guidance 1 is the positive branch. Qwen edit pos/neg prompts differ
+        # in length, so batching them is unnecessary and fails the concat.
+        if (
+            guidance <= 1.0
+            or uncond_kwargs is None
+            or uncond_kwargs.get("txt_embeds") is None
+        ):
             return model(latents, t, **cond_kwargs)
 
         neg_kwargs = uncond_kwargs

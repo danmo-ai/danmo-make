@@ -35,6 +35,29 @@ from backend.engine.pipelines.pipeline_progress import (
 PhaseCmFactory = Callable[[str], AbstractContextManager[Any]]
 
 
+def _qwen_image_sigmas(steps: int, width: int, height: int) -> list[float]:
+    """mflux / diffusers Qwen-Image schedule. Last sigma is 0.02, then 0."""
+    base_shift, max_shift = 0.5, 0.9
+    base_seq, max_seq = 256.0, 8192.0
+    terminal = 0.02
+    count = max(1, int(steps))
+    seq = float(width) * float(height) / 256.0
+    slope = (max_shift - base_shift) / (max_seq - base_seq)
+    exp_mu = math.exp(slope * seq + (base_shift - slope * base_seq))
+    shifted: list[float] = []
+    for index in range(count):
+        if count == 1:
+            t = 1.0
+        else:
+            end = 1.0 / count
+            t = 1.0 + (end - 1.0) * index / (count - 1)
+        shifted.append(exp_mu / (exp_mu + (1.0 / t - 1.0)))
+    scale = (1.0 - shifted[-1]) / (1.0 - terminal)
+    sigmas = [1.0 - (1.0 - value) / scale for value in shifted]
+    sigmas.append(0.0)
+    return sigmas
+
+
 def compute_qwen_edit_dimensions(
     source: Image.Image,
     *,
@@ -113,16 +136,26 @@ def create_qwen_edit_conditioning_latents(
     src = source.convert("RGB").resize((vae_width, vae_height), Image.BICUBIC)
     import numpy as np
 
+    # ``image_vae_encode_tensor`` expects linear RGB in ``[0, 1]`` and maps to ``[-1, 1]``.
     arr = np.asarray(src, dtype=np.float32) / 255.0
-    arr = arr * 2.0 - 1.0
-    img_n11 = ctx.array(arr.transpose(2, 0, 1)[None, ...])
+    img = ctx.array(arr.transpose(2, 0, 1)[None, ...])
 
     encoded = vae_encode_fn(
-        img_n11,
+        img,
         height_px=vae_height,
         width_px=vae_width,
     )
-    packed = qwen_pack_latents_nchw(ctx, encoded, vae_height, vae_width)
+    cond_h = vae_height // 16
+    cond_w = vae_width // 16
+    # Qwen encode handler already returns packed ``[B, 64, H/16, W/16]``.
+    if (
+        int(encoded.shape[1]) == 64
+        and int(encoded.shape[2]) == cond_h
+        and int(encoded.shape[3]) == cond_w
+    ):
+        packed = encoded
+    else:
+        packed = qwen_pack_latents_nchw(ctx, encoded, vae_height, vae_width)
     if getattr(ctx, "backend", None) == "mlx":
         ctx.eval(packed)
     cond_h = vae_height // 16
@@ -396,9 +429,16 @@ def build_qwen_image_edit_context(
         semantics = scheduled.semantics
         scheduler = scheduled.scheduler
         timesteps = scheduled.timesteps
-        sigmas = scheduled.sigmas
-        sched_ts = scheduled.sched_ts
-        timestep_embed_schedule = scheduled.timestep_embed_schedule
+        # Qwen-Image uses dynamic shift (base 0.5 at 256 tokens, max 0.9 at 8192)
+        # and stretches the last sigma to 0.02. The generic empirical-μ path keeps
+        # the last step near 0.3–0.7, then jumps to 0.
+        sigma_values = _qwen_image_sigmas(steps, w, h)
+        sigmas = pipeline.ctx.array(sigma_values, dtype=pipeline.ctx.float32())
+        scheduler._sigmas = sigmas
+        embed_values = [value * 1000.0 for value in sigma_values[:-1]]
+        sched_ts = pipeline.ctx.array(embed_values, dtype=pipeline.ctx.float32())
+        scheduler._timesteps = sched_ts
+        timestep_embed_schedule = embed_values
 
         _lnd = runtime_contract.denoise_latent_noise_dtype(pipeline.ctx)
         _noise_sample_dtype = runtime_contract.noise_sample_dtype(pipeline.ctx, _lnd)
@@ -416,7 +456,8 @@ def build_qwen_image_edit_context(
             on_log(
                 "info",
                 f"qwen_image_edit model={model_key} out={w}x{h} refs={len(ref_images)} "
-                f"vae_cond={vae_w}x{vae_h} vl={vl_w}x{vl_h} steps={steps} guidance={guidance} seed={seed}",
+                f"vae_cond={vae_w}x{vae_h} vl={vl_w}x{vl_h} steps={steps} guidance={guidance} seed={seed} "
+                f"sigmas={[round(value, 4) for value in sigma_values]}",
             )
 
         latents, extra_cond = model.before_denoise(

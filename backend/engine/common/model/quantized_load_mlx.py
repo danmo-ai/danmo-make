@@ -470,10 +470,18 @@ def load_weights_quantized_inference(
     loaded.extend(embedding_loaded)
 
     loaded_set = set(loaded)
+    # LoRA flattening aliases ``*.linear.weight`` to ``*.weight``. The alias is
+    # the same parameter object, so a checkpoint that only stores the linear
+    # key has already filled it. AdaLN ``norm_out.linear.weight`` is this case.
+    loaded_param_ids = {
+        id(model._param_map[key]) for key in loaded_set if key in model._param_map
+    }
     missing = [
         k
         for k in model._param_map
-        if k not in loaded_set and k.rsplit(".", 1)[-1] not in _QUANT_AFFINE_FIELDS
+        if k not in loaded_set
+        and id(model._param_map[k]) not in loaded_param_ids
+        and k.rsplit(".", 1)[-1] not in _QUANT_AFFINE_FIELDS
     ]
     missing_bases = sorted(
         base

@@ -429,13 +429,30 @@ def infer_flux2_vae_config(vae_weights: dict[str, Any]) -> dict[str, Any] | None
     }
 
 
+def infer_qwen_image_vae_config(vae_weights: dict[str, Any]) -> dict[str, Any] | None:
+    """Infer ``AutoencoderKLQwenImage`` when an mlx bundle has no ``vae/config.json``."""
+    if "encoder.conv_in.conv3d.weight" not in vae_weights:
+        return None
+    if (
+        "quant_conv.conv3d.weight" not in vae_weights
+        and "quant_conv.weight" not in vae_weights
+    ):
+        return None
+    return {
+        "_class_name": "AutoencoderKLQwenImage",
+        "scaling_factor": 1.0,
+        "shift_factor": 0.0,
+        "latent_channels": 16,
+    }
+
+
 def resolve_vae_bundle_config(
     vae_dir: Path | None,
     *,
     vae_weights: dict[str, Any] | None = None,
     ctx: RuntimeContext | None = None,
 ) -> tuple[dict[str, Any], float, float]:
-    """Merge on-disk ``config.json`` with weight-based inference (Flux2 mlx bundles)."""
+    """Merge on-disk ``config.json`` with weight-based inference (Flux2 / Qwen mlx bundles)."""
     vae_cfg, scaling_factor, shift_factor = read_vae_dir_config(vae_dir)
     if str(vae_cfg.get("_class_name") or "").strip():
         return vae_cfg, scaling_factor, shift_factor
@@ -443,6 +460,8 @@ def resolve_vae_bundle_config(
     if weights is None and vae_dir and vae_dir.exists() and ctx is not None:
         weights = load_vae_weight_dict(ctx, vae_dir)
     inferred = infer_flux2_vae_config(weights or {})
+    if inferred is None:
+        inferred = infer_qwen_image_vae_config(weights or {})
     if inferred is None:
         return vae_cfg, scaling_factor, shift_factor
     merged = dict(inferred)

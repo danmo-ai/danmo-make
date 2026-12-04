@@ -1285,6 +1285,19 @@ def apply_qwen_text_encoder_weights(flat_dict: dict) -> dict:
 
 
 def apply_qwen_vae_weights(flat_dict: dict) -> dict:
+    # mlx-community bundles already store ``*.conv3d.weight`` in MLX layout.
+    # The HF mapping would look for ``*.weight`` and transpose those kernels again.
+    if any(key.endswith(".conv3d.weight") for key in flat_dict):
+        nested: dict = {}
+        for key, value in flat_dict.items():
+            if key.endswith(".weight") and ".norm" in key and len(value.shape) == 1:
+                channels = int(value.shape[0])
+                if ".attentions." in key:
+                    value = mx.reshape(value, (channels, 1, 1))
+                else:
+                    value = mx.reshape(value, (channels, 1, 1, 1))
+            WeightMapper._set_nested_value(nested, key, value)
+        return nested
     return WeightMapper.apply_mapping(flat_dict, QwenWeightMapping.get_vae_mapping())
 
 
