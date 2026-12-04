@@ -4844,6 +4844,7 @@ async fn openai_chat_completions(State(state): State<AppState>, body: Bytes) -> 
             .to_string(),
         cancellation: Some(danmo_engine::CancellationToken::default()),
     };
+    #[cfg(feature = "mlx")]
     if let Err(error) = chat.effort() {
         return openai_error(
             StatusCode::BAD_REQUEST,

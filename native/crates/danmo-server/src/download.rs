@@ -701,6 +701,7 @@ impl Downloads {
         }
         // A family converter (LTX split pack) writes its own layout, so the
         // manifest is stamped here rather than inside the generic rewriter.
+        #[cfg(feature = "mlx")]
         if spec.get("install_hooks").is_some() {
             if let Err(error) = danmo_engine::write_derived_manifest(
                 &self.workspace,

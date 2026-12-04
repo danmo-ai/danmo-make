@@ -5,6 +5,15 @@
 use serde_json::Value;
 use std::path::Path;
 
+/// Affine linear quantization metadata from the installed DiT `config.json`.
+/// The MLX-gated transformer converts this into `danmo_mlx::AffineQuantization`
+/// so that the bundle configuration stays readable without the `mlx` feature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Quantization {
+    pub bits: i32,
+    pub group_size: i32,
+}
+
 #[derive(Debug, Clone)]
 pub struct DitConfig {
     pub in_channels: usize,
@@ -25,7 +34,7 @@ pub struct DitConfig {
     pub context_tokens: usize,
     pub vae_scale: usize,
     pub audio_prenorm: bool,
-    pub quantization: Option<danmo_mlx::AffineQuantization>,
+    pub quantization: Option<Quantization>,
 }
 
 #[derive(Debug, Clone)]
@@ -76,7 +85,7 @@ impl DitConfig {
                 .get("group_size")
                 .and_then(Value::as_u64)
                 .unwrap_or(64) as i32;
-            Some(danmo_mlx::AffineQuantization { bits, group_size })
+            Some(Quantization { bits, group_size })
         });
         Ok(Self {
             in_channels: integer("in_channels", 16),

@@ -31,23 +31,57 @@ fn engine_never_depends_on_raw_mlx_bindings() {
 
 #[test]
 fn safe_wrapper_is_the_only_mlx_sys_consumer() {
+    // Raw `danmo-mlx-sys` bindings stay inside `danmo-mlx`. Binary crates may
+    // still take an optional dependency on the sys crate so their build.rs
+    // receives the `DEP_MLXC_*` rpath metadata that `links` exposes only to
+    // direct dependents; no other crate may import the bindings.
     let crates = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-    for entry in std::fs::read_dir(crates).unwrap() {
+    for entry in std::fs::read_dir(&crates).unwrap() {
+        let path = entry.unwrap().path();
+        let manifest = path.join("Cargo.toml");
+        if !manifest.is_file() {
+            continue;
+        }
+        if path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name == "danmo-mlx" || name == "danmo-mlx-sys")
+        {
+            continue;
+        }
+        let source = std::fs::read_to_string(&manifest).unwrap();
+        for line in source.lines() {
+            let trimmed = line.trim_start();
+            if trimmed.starts_with("danmo-mlx-sys") && line.contains("path") {
+                assert!(
+                    line.contains("optional = true"),
+                    "{} takes a non-optional raw MLX binding dependency",
+                    manifest.display()
+                );
+            }
+        }
+        for file in rust_files(&path.join("src")) {
+            let source = std::fs::read_to_string(&file).unwrap();
+            let production = source.split("#[cfg(test)]").next().unwrap();
+            for forbidden in ["danmo_mlx_sys", "mlx_sys::"] {
+                assert!(
+                    !production.contains(forbidden),
+                    "{} uses raw MLX bindings outside danmo-mlx",
+                    file.display()
+                );
+            }
+        }
+    }
+    for entry in std::fs::read_dir(&crates).unwrap() {
         let path = entry.unwrap().path().join("Cargo.toml");
         if !path.is_file() {
             continue;
         }
         let source = std::fs::read_to_string(&path).unwrap();
-        let is_wrapper = source.contains("name = \"danmo-mlx\"");
-        let is_sys = source.contains("name = \"danmo-mlx-sys\"");
-        let has_dependency = source
-            .lines()
-            .any(|line| line.trim_start().starts_with("danmo-mlx-sys") && line.contains("path"));
         assert!(
-            !has_dependency || is_wrapper,
-            "{} exposes raw MLX bindings outside danmo-mlx",
+            !(source.contains("name = \"danmo-mlx-sys\"") && source.contains("danmo-mlx =")),
+            "{} makes the raw binding crate depend on the safe wrapper",
             path.display()
         );
-        assert!(!(is_sys && source.contains("danmo-mlx =")));
     }
 }

@@ -123,6 +123,7 @@ impl ChatRequest {
         payload
     }
 
+    #[cfg(feature = "mlx")]
     pub fn effort(&self) -> Result<danmo_engine::ReasoningEffort, LlmError> {
         danmo_engine::ReasoningEffort::parse(&self.reasoning_effort).ok_or_else(|| {
             LlmError::InvalidRequest("reasoning_effort must be off, low, medium, or high".into())

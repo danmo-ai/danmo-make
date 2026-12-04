@@ -482,6 +482,7 @@ mod tests {
         assert_eq!(parse_human_size_to_gb(None), None);
     }
 
+    #[cfg(feature = "mlx")]
     #[test]
     fn low_memory_picks_a_quantized_image_version() {
         let catalog = factory_catalog();
@@ -496,6 +497,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "mlx")]
     #[test]
     fn high_memory_recommends_a_published_image_base_model() {
         let catalog = factory_catalog();

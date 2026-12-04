@@ -62,11 +62,20 @@ if [[ "$OS_NAME" == Linux && "${CI:-}" == "true" ]]; then
 fi
 
 cargo build --release --manifest-path "$ROOT/native/Cargo.toml" -p danmo-server "${ARGS[@]}"
+# Honor CARGO_TARGET_DIR: the Linux desktop pack script builds the sidecar into
+# out/desktop/cargo, so the binary and MLX runtime must be read from the same
+# target directory cargo actually used.
+TARGET_ROOT="${CARGO_TARGET_DIR:-$ROOT/native/target}"
+case "$TARGET_ROOT" in
+  /*) ;;
+  *) TARGET_ROOT="$PWD/$TARGET_ROOT" ;;
+esac
+PROFILE_DIR="$TARGET_ROOT/release"
 DST="$ROOT/out/sidecar/danqing-api"
 mkdir -p "$DST"
 # Fresh stage so stale absolute-rpath dylibs cannot linger.
 rm -rf "${DST:?}/"*
-SRC="$ROOT/native/target/release/danqing-api"
+SRC="$PROFILE_DIR/danqing-api"
 if [[ "$OS_NAME" == MINGW* || "$OS_NAME" == MSYS* || "$OS_NAME" == CYGWIN* ]]; then
   cp "${SRC}.exe" "$DST/danqing-api.exe"
 else
@@ -82,10 +91,12 @@ for f in "${FEATURES[@]:-}"; do
 done
 
 find_newest() {
-  # $1 = find path root, $2 = relative glob under -path
+  # $1 = find path root, $2 = MLX runtime file name.
+  # Matches both Cargo build-script layouts: build/danmo-mlx-sys-<hash>/out and
+  # build/danmo-mlx-sys/<hash>/out (newer Cargo).
   local root="$1"
-  local pattern="$2"
-  find "$root" -path "$pattern" -type f 2>/dev/null \
+  local name="$2"
+  find "$root" -type f -name "$name" -path '*danmo-mlx-sys*' 2>/dev/null \
     | awk '{ cmd="stat -f %m "$0" 2>/dev/null || stat -c %Y "$0" 2>/dev/null"; cmd | getline t; close(cmd); print t, $0 }' \
     | sort -nr \
     | head -1 \
@@ -95,16 +106,16 @@ find_newest() {
 stage_macos_mlx_runtime() {
   local bin="$DST/danqing-api"
   local lib_file metal_file lib_dir metal_dir
-  lib_file="$(find_newest "$ROOT/native/target/release/build" '*/danmo-mlx-sys-*/out/lib/libmlxc.dylib')"
+  lib_file="$(find_newest "$PROFILE_DIR/build" 'libmlxc.dylib')"
   if [[ -z "$lib_file" || ! -f "$lib_file" ]]; then
-    echo "ERROR: libmlxc.dylib not found under native/target/release/build/danmo-mlx-sys-*/out/lib" >&2
+    echo "ERROR: libmlxc.dylib not found under $PROFILE_DIR/build (*danmo-mlx-sys*/out/lib)" >&2
     echo "       Rebuild with metal,mlx-metal (got features: ${FEATURES[*]:-none})" >&2
     exit 1
   fi
   lib_dir="$(dirname "$lib_file")"
-  metal_file="$(find_newest "$ROOT/native/target/release/build" '*/danmo-mlx-sys-*/out/metal/mlx.metallib')"
+  metal_file="$(find_newest "$PROFILE_DIR/build" 'mlx.metallib')"
   if [[ -z "$metal_file" || ! -f "$metal_file" ]]; then
-    echo "ERROR: mlx.metallib not found under native/target/release/build/danmo-mlx-sys-*/out/metal" >&2
+    echo "ERROR: mlx.metallib not found under $PROFILE_DIR/build (*danmo-mlx-sys*/out/metal)" >&2
     exit 1
   fi
   metal_dir="$(dirname "$metal_file")"
@@ -158,13 +169,13 @@ stage_macos_mlx_runtime() {
 stage_linux_mlx_runtime() {
   local bin="$DST/danqing-api"
   local lib_file lib_dir name
-  lib_file="$(find_newest "$ROOT/native/target/release/build" '*/danmo-mlx-sys-*/out/lib/libmlxc.so')"
+  lib_file="$(find_newest "$PROFILE_DIR/build" 'libmlxc.so')"
   if [[ -z "$lib_file" || ! -f "$lib_file" ]]; then
     # Some builds may use libmlxc.so.0 naming — accept any libmlxc*.
-    lib_file="$(find_newest "$ROOT/native/target/release/build" '*/danmo-mlx-sys-*/out/lib/libmlxc.so*')"
+    lib_file="$(find_newest "$PROFILE_DIR/build" 'libmlxc.so*')"
   fi
   if [[ -z "$lib_file" || ! -f "$lib_file" ]]; then
-    echo "ERROR: libmlxc.so not found under native/target/release/build/danmo-mlx-sys-*/out/lib" >&2
+    echo "ERROR: libmlxc.so not found under $PROFILE_DIR/build (*danmo-mlx-sys*/out/lib)" >&2
     exit 1
   fi
   lib_dir="$(dirname "$lib_file")"

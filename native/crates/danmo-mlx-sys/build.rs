@@ -187,6 +187,13 @@ fn main() {
     println!("cargo:rustc-link-lib=dylib=mlxc");
     println!("cargo:rustc-link-lib=dylib=mlx");
     println!("cargo:rustc-link-arg=-Wl,-rpath,{}", lib_dir.display());
+    if cuda {
+        // MLX's CMake build resolves CUDA itself, but the final `danqing-api`
+        // link re-emits `-lcudart` / `-lcublas` and only sees the search paths
+        // its build scripts declare.
+        let cuda_lib = cuda_library_dir();
+        println!("cargo:rustc-link-search=native={}", cuda_lib.display());
+    }
     if target_os == "macos" {
         println!("cargo:rustc-link-lib=c++");
     } else {
@@ -323,6 +330,34 @@ fn run(command: &mut Command, description: &str) {
     if !status.success() {
         panic!("failed to {description}: process exited with {status}");
     }
+}
+
+/// CUDA runtime library directory for the final binary link.
+///
+/// MLX's CMake build finds the toolkit through CMake, but `danqing-api`'s own
+/// link re-emits `-lcudart` / `-lcublas`, so the linker needs an explicit
+/// search path. Fail loud when the toolkit is missing instead of surfacing a
+/// bare `cannot find -lcudart` at the very end of the build.
+fn cuda_library_dir() -> PathBuf {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for key in ["CUDA_HOME", "CUDA_PATH"] {
+        if let Some(value) = env::var_os(key) {
+            roots.push(PathBuf::from(value));
+        }
+    }
+    roots.push(PathBuf::from("/usr/local/cuda"));
+    for root in &roots {
+        for relative in ["lib64", "lib"] {
+            let candidate = root.join(relative);
+            if candidate.join("libcudart.so").is_file() {
+                return candidate;
+            }
+        }
+    }
+    panic!(
+        "mlx-cuda build cannot find the CUDA toolkit libraries; set CUDA_HOME to a \
+         toolkit with lib64/libcudart.so"
+    );
 }
 
 fn on(enabled: bool) -> &'static str {
