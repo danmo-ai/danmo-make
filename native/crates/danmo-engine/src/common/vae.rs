@@ -1556,10 +1556,16 @@ mod tests {
         let plane = 2 * 2;
         for c in 0..spec.latent_channels as usize {
             for i in 0..plane {
-                let want = (expect[i + c * plane] - spec.shift) * spec.scaling;
+                // `encode_samples` is the affine map over the graph output, so
+                // it must agree with those values exactly. Comparing against
+                // `expect` here instead would demand the graph agree with the
+                // scalar host reference to 5e-7 across platforms, which the
+                // relaxed bound above already exists to avoid.
+                let want = (got[i + c * plane] - spec.shift) * spec.scaling;
                 assert!(
                     (samples[i + c * plane] - want).abs() < 1e-6,
-                    "channel {c} index {i}"
+                    "channel {c} index {i}: {} vs {want}",
+                    samples[i + c * plane]
                 );
             }
         }
