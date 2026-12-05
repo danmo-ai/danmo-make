@@ -53,6 +53,12 @@ fn main() {
         .arg(format!("-DGGML_CUDA={}", on(cuda)))
         .arg(format!("-DGGML_VULKAN={}", on(vulkan)))
         .arg(format!("-DGGML_METAL={}", on(metal)));
+    if cuda {
+        // ggml's NCCL allreduce is a multi-GPU path that the product never takes
+        // (GPU inference runs on MLX), and linking it would add a libnccl
+        // DT_NEEDED to the sidecar bundle that it does not ship.
+        configure.arg("-DGGML_CUDA_NCCL=OFF");
+    }
     let status = configure.status().expect("cmake configure");
     if !status.success() {
         panic!("cmake configure of ggml failed");
@@ -89,6 +95,11 @@ fn main() {
         println!("cargo:rustc-link-lib=static=ggml-cuda");
         println!("cargo:rustc-link-lib=cudart");
         println!("cargo:rustc-link-lib=cublas");
+        // ggml-cuda also calls the driver API directly (device queries, VMM), so
+        // the final binary link needs libcuda next to libcudart.
+        let driver_dir = cuda_driver_library_dir();
+        println!("cargo:rustc-link-search=native={}", driver_dir.display());
+        println!("cargo:rustc-link-lib=cuda");
     }
     if vulkan {
         println!(
@@ -153,6 +164,38 @@ fn main() {
     bindings
         .write_to_file(out.join("bindings.rs"))
         .expect("write bindings");
+}
+
+/// Directory holding the link-time CUDA driver library (`libcuda.so`).
+///
+/// The driver is not part of the toolkit's `lib64` on a build host without a
+/// GPU, so the build links against the driver stub the toolkit ships. Fail loud
+/// here instead of surfacing a bare `cannot find -lcuda` at the end of a long
+/// `danqing-api` link.
+fn cuda_driver_library_dir() -> PathBuf {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for key in ["CUDA_HOME", "CUDA_PATH"] {
+        if let Some(value) = env::var_os(key) {
+            roots.push(PathBuf::from(value));
+        }
+    }
+    roots.push(PathBuf::from("/usr/local/cuda"));
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    for root in &roots {
+        for relative in ["lib64/stubs", "lib/stubs", "lib64", "lib"] {
+            candidates.push(root.join(relative));
+        }
+    }
+    candidates.push(PathBuf::from("/usr/lib/x86_64-linux-gnu"));
+    for candidate in &candidates {
+        if candidate.join("libcuda.so").is_file() {
+            return candidate.clone();
+        }
+    }
+    panic!(
+        "ggml CUDA build cannot find libcuda.so; set CUDA_HOME to a toolkit that \
+         ships lib64/stubs/libcuda.so"
+    );
 }
 
 fn on(enabled: bool) -> &'static str {
