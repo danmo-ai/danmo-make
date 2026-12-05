@@ -95,13 +95,22 @@ find_newest() {
   # $1 = find path root, $2 = MLX runtime file name.
   # Matches both Cargo build-script layouts: build/danmo-mlx-sys-<hash>/out and
   # build/danmo-mlx-sys/<hash>/out (newer Cargo).
+  # `-type l` matters: CMake names the Linux library libmlxc.so.0.8.0 and leaves
+  # libmlxc.so as a symlink.
   local root="$1"
   local name="$2"
-  find "$root" -type f -name "$name" -path '*danmo-mlx-sys*' 2>/dev/null \
-    | awk '{ cmd="stat -f %m "$0" 2>/dev/null || stat -c %Y "$0" 2>/dev/null"; cmd | getline t; close(cmd); print t, $0 }' \
-    | sort -nr \
-    | head -1 \
-    | awk '{ $1=""; sub(/^ /,""); print }'
+  local best="" best_mtime=-1 mtime path
+  while IFS= read -r path; do
+    # GNU stat first: BSD `stat -f %m <file>` is GNU's filesystem stat, which
+    # prints filesystem info *and* fails, so the swapped order silently yields
+    # a garbage path on Linux.
+    mtime="$(stat -c %Y "$path" 2>/dev/null || stat -f %m "$path" 2>/dev/null || echo 0)"
+    if [[ "$mtime" =~ ^[0-9]+$ ]] && (( mtime > best_mtime )); then
+      best_mtime=$mtime
+      best=$path
+    fi
+  done < <(find "$root" \( -type f -o -type l \) -name "$name" -path '*danmo-mlx-sys*' 2>/dev/null)
+  printf '%s' "$best"
 }
 
 stage_macos_mlx_runtime() {
@@ -200,7 +209,9 @@ stage_linux_mlx_runtime() {
     exit 1
   fi
   for name in "${libs[@]}"; do
-    cp -a "$name" "$DST/"
+    # -L dereferences: CMake leaves libmlxc.so as a symlink to the versioned
+    # file, and the bundle must ship the real library, not a dangling link.
+    cp -aL "$name" "$DST/"
   done
   if command -v patchelf >/dev/null 2>&1; then
     patchelf --set-rpath '$ORIGIN' "$bin"
