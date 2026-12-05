@@ -10,7 +10,8 @@
 # Override: DANQING_SIDECAR_FEATURES=mlx-cuda,metal,... (comma-separated).
 #
 # macOS layout (required for dyld):
-#   danqing-api, libmlxc.dylib, libmlx.dylib, libjaccl.dylib, mlx.metallib
+#   danqing-api, libmlxc.dylib, libmlx.dylib, mlx.metallib
+#   libjaccl.dylib is staged when MLX built it (macOS 26+ Thunderbolt RDMA).
 #   LC_RPATH=@loader_path on the binary and staged dylibs.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -120,7 +121,12 @@ stage_macos_mlx_runtime() {
   fi
   metal_dir="$(dirname "$metal_file")"
 
-  local required=(libmlxc.dylib libmlx.dylib libjaccl.dylib)
+  local required=(libmlxc.dylib libmlx.dylib)
+  # JACCL is MLX's Thunderbolt RDMA backend: it is only built on hosts whose SDK
+  # supports it (macOS 26+), so a runner with an older Xcode produces neither
+  # the library nor a load command for it. Stage it when present instead of
+  # failing a release that does not need it.
+  local optional=(libjaccl.dylib)
   local name
   for name in "${required[@]}"; do
     if [[ ! -f "$lib_dir/$name" ]]; then
@@ -130,11 +136,18 @@ stage_macos_mlx_runtime() {
     cp "$lib_dir/$name" "$DST/$name"
     chmod 755 "$DST/$name"
   done
+  for name in "${optional[@]}"; do
+    if [[ -f "$lib_dir/$name" ]]; then
+      cp "$lib_dir/$name" "$DST/$name"
+      chmod 755 "$DST/$name"
+    fi
+  done
   cp "$metal_file" "$DST/mlx.metallib"
 
   # Rewrite absolute build-dir rpaths to @loader_path so the bundle is relocatable.
   local mach
-  for mach in "$bin" "$DST"/libmlxc.dylib "$DST"/libmlx.dylib "$DST"/libjaccl.dylib; do
+  for mach in "$bin" "$DST"/*.dylib; do
+    [[ -f "$mach" ]] || continue
     while IFS= read -r old; do
       [[ -n "$old" ]] || continue
       install_name_tool -delete_rpath "$old" "$mach" 2>/dev/null || true
@@ -163,7 +176,7 @@ stage_macos_mlx_runtime() {
   echo "MLX runtime staged from:"
   echo "  lib:   $lib_dir"
   echo "  metal: $metal_dir"
-  echo "  files: libmlxc.dylib libmlx.dylib libjaccl.dylib mlx.metallib (+ @loader_path rpath)"
+  echo "  files: $(ls "$DST"/*.dylib "$DST/mlx.metallib" 2>/dev/null | xargs -n1 basename | tr '\n' ' ')(+ @loader_path rpath)"
 }
 
 stage_linux_mlx_runtime() {
