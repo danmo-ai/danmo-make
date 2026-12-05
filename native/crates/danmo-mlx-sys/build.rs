@@ -2,6 +2,10 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+// Shared with `cargo test`, which compiles it under `#[cfg(test)]` in `src/lib.rs`.
+#[path = "src/bindings_repair.rs"]
+mod bindings_repair;
+
 fn feature(name: &str) -> bool {
     env::var(format!("CARGO_FEATURE_{}", name.to_uppercase())).is_ok()
 }
@@ -21,6 +25,7 @@ fn main() {
         mlx_c_src.join("CMakeLists.txt"),
         mlx_c_src.join("mlx/c/mlx.h"),
         manifest.join("wrapper.h"),
+        manifest.join("src/bindings_repair.rs"),
     ] {
         println!("cargo:rerun-if-changed={}", path.display());
     }
@@ -215,9 +220,11 @@ fn main() {
         .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()))
         .generate()
         .expect("generate mlx-c bindings");
-    bindings
-        .write_to_file(out.join("bindings.rs"))
-        .expect("write mlx-c bindings");
+    std::fs::write(
+        out.join("bindings.rs"),
+        bindings_repair::repair_forward_declared_handles(&bindings.to_string()),
+    )
+    .expect("write mlx-c bindings");
 
     if prebuilt.is_none() {
         copy_metal_library(&build_dir, &metal_dir);
