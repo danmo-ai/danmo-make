@@ -961,6 +961,36 @@ mod tests {
     use tower::ServiceExt;
 
     #[test]
+    fn registry_capabilities_drop_negative_prompt_when_cfg_is_off() {
+        let catalog = Catalog::open(&factory_registry()).expect("factory registry");
+
+        // Turbo cards pin guidance to the registry default 0; a negative prompt
+        // cannot be encoded there, so the request is normalised, not rejected.
+        let mut turbo = json!({
+            "model": "z-image-turbo",
+            "prompt": "a cat",
+            "negative_prompt": "blurry",
+            "size": "768x1280",
+        });
+        fill_registry_defaults(&catalog, "z-image-turbo", &mut turbo);
+        assert_eq!(turbo["guidance"], json!(0));
+        drop_unusable_negative_prompt(&catalog, "z-image-turbo", &mut turbo);
+        assert_eq!(turbo["negative_prompt"], json!(""));
+
+        // The CFG base model keeps the same negative prompt untouched.
+        let mut base = json!({
+            "model": "z-image",
+            "prompt": "a cat",
+            "negative_prompt": "blurry",
+            "size": "768x1280",
+        });
+        fill_registry_defaults(&catalog, "z-image", &mut base);
+        drop_unusable_negative_prompt(&catalog, "z-image", &mut base);
+        assert_eq!(base["negative_prompt"], json!("blurry"));
+        assert_eq!(base["guidance"], json!(4));
+    }
+
+    #[test]
     fn parse_step_message_reads_training_loss_lines() {
         assert_eq!(
             parse_step_message("step 25/2500 loss 0.1234 (avg 0.1100)"),
@@ -3152,6 +3182,7 @@ fn prepare_image_edit_request(
     reject_unbuilt_inference(&entry.family, &body, false)?;
     bind_installed_loras(state, &model, &mut body)?;
     fill_registry_defaults(&catalog, &entry.id, &mut body);
+    drop_unusable_negative_prompt(&catalog, &entry.id, &mut body);
     let mut request: ImageEditRequest = serde_json::from_value(body)
         .map_err(|err| fail(StatusCode::BAD_REQUEST, err.to_string()))?;
     if request.n == 0 {
@@ -3222,6 +3253,7 @@ pub(crate) fn prepare_image_request(
     reject_unbuilt_inference(&entry.family, &body, true)?;
     bind_installed_loras(state, &model, &mut body)?;
     fill_registry_defaults(&catalog, &entry.id, &mut body);
+    drop_unusable_negative_prompt(&catalog, &entry.id, &mut body);
     let mut request: ImageGenerationRequest = serde_json::from_value(body)
         .map_err(|err| fail(StatusCode::BAD_REQUEST, err.to_string()))?;
     if request.n == 0 {
@@ -3594,6 +3626,33 @@ fn fill_registry_defaults(catalog: &Catalog, id: &str, body: &mut Value) {
         obj.insert((*key).to_string(), default.clone());
     }
     stamp_edit_card(params, obj);
+}
+
+/// Registry owns each model's sampling capabilities. When the resolved ask
+/// cannot honour CFG negatives — a distilled/turbo card pins guidance to 0, or
+/// the card declares `supports_guidance: false` — normalise the request by
+/// dropping the negative prompt. Callers may send any generic OpenAI-style
+/// body; unsupported knobs are ignored here instead of failing the task.
+fn drop_unusable_negative_prompt(catalog: &Catalog, id: &str, body: &mut Value) {
+    let Some(obj) = body.as_object_mut() else {
+        return;
+    };
+    let Some(negative) = obj.get("negative_prompt").and_then(|v| v.as_str()) else {
+        return;
+    };
+    if negative.trim().is_empty() {
+        return;
+    }
+    let supports_guidance = catalog
+        .root()
+        .pointer(&format!("/models/{id}/runtime/overrides/supports_guidance"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let guidance = obj.get("guidance").and_then(|v| v.as_f64());
+    let unusable = !supports_guidance || guidance.is_some_and(|value| value <= 0.0);
+    if unusable {
+        obj.insert("negative_prompt".to_string(), Value::String(String::new()));
+    }
 }
 
 /// Copy Qwen-Image edit card flags into request metadata. The family reads
