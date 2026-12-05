@@ -36,7 +36,10 @@ bash "$SCRIPT_DIR/prepare_tauri_resources.sh"
 bash "$SCRIPT_DIR/ensure_tauri_resource_stub.sh"
 rustup target add x86_64-unknown-linux-gnu
 export CI="${CI:-true}"
-(cd "$DQ_ROOT/desktop" && npm install && npm exec tauri build -- --target x86_64-unknown-linux-gnu -b appimage -b deb)
+# `-v` matters: at the default verbosity the AppImage bundler swallows the
+# output of linuxdeploy and only reports "failed to run linuxdeploy". With
+# info verbosity the bundler keeps stderr and puts it in the error.
+(cd "$DQ_ROOT/desktop" && npm install && npm exec tauri build -- --target x86_64-unknown-linux-gnu -v -b appimage -b deb)
 bash "$SCRIPT_DIR/stage_desktop_bundle.sh"
 
 echo "==> Desktop bundle -> $DQ_DESKTOP_BUNDLE"
