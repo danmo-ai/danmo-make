@@ -287,6 +287,11 @@ jobs:
           RELEASE_VERSION: ${{ env.RELEASE_VERSION }}
           DANQING_DESKTOP_VERSION: ${{ env.DANQING_DESKTOP_VERSION }}
           DANQING_SIDECAR_FEATURES: mlx-cuda
+          # Tauri's AppImage bundler runs linuxdeploy as an AppImage; mounting it
+          # needs /dev/fuse, which the container does not provide. Extract-and-run
+          # is linuxdeploy's documented container fallback. It only affects the
+          # bundler's own helper binaries, not the packaged AppImage.
+          APPIMAGE_EXTRACT_AND_RUN: "1"
           CI: true
         run: make pack-linux-desktop
 
