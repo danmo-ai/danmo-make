@@ -36,6 +36,12 @@ bash "$SCRIPT_DIR/prepare_tauri_resources.sh"
 bash "$SCRIPT_DIR/ensure_tauri_resource_stub.sh"
 rustup target add x86_64-unknown-linux-gnu
 export CI="${CI:-true}"
+# The GPU driver libraries belong to the user's driver install, not to the app:
+# they are missing on build machines without a GPU, and copying a build-time stub
+# into the AppImage would shadow the real driver on user machines. linuxdeploy
+# reads this list itself (semicolon separated, fnmatch patterns), so a missing
+# libcuda becomes a warning instead of "Could not find dependency".
+export LINUXDEPLOY_EXCLUDED_LIBRARIES="${LINUXDEPLOY_EXCLUDED_LIBRARIES:-libcuda.so*;libnvidia-ml.so*;libnvidia-ptxjitcompiler.so*}"
 # `-v` matters: at the default verbosity the AppImage bundler swallows the
 # output of linuxdeploy and only reports "failed to run linuxdeploy". With
 # info verbosity the bundler keeps stderr and puts it in the error.
