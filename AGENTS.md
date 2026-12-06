@@ -122,6 +122,8 @@ The product generation path is **MLX only**: build `danqing-api` with `metal,mlx
 
 `scripts/build_mlx_sidecar.sh` builds the release sidecar into `out/sidecar/danqing-api/` with `metal,mlx-metal` on macOS and `mlx-cuda` on Linux when `nvcc` is present (CUDA toolkit only; no GPU needed to compile). Override with `DANQING_SIDECAR_FEATURES`. CI uses the NVIDIA CUDA devel container and `scripts/ci_install_cuda_ubuntu.sh` for env only.
 
+Linux packages do **not** bundle CUDA or cuDNN. `scripts/pack_desktop_linux.sh` passes `LINUXDEPLOY_EXCLUDED_LIBRARIES` so linuxdeploy leaves the host CUDA toolkit out of the AppImage (it would otherwise pull in ~2.4 GB of cublasLt/cusolver/cusparse/cufft/cuDNN/NCCL and make the AppImage ~2 GiB); the host needs CUDA 12.x + cuDNN 9, and the desktop shell resolves missing libraries with `ldd` before spawning the sidecar. `danmo-mlx-sys` configures MLX with `CMAKE_DISABLE_FIND_PACKAGE_NCCL=ON` so `libmlx.so` never depends on `libnccl.so.2`.
+
 ```bash
 make pack-mlx-sidecar
 make pack-macos-desktop

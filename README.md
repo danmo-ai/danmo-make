@@ -40,6 +40,8 @@ Release builds use Developer ID signing; notarization runs when Apple credential
 
 ### Linux — NVIDIA CUDA
 
+Linux packages (server `.tar.gz`, desktop AppImage / `.deb`) are built with MLX CUDA and require an NVIDIA driver plus the **CUDA 12.x toolkit and cuDNN 9** installed on the host. They are not bundled: the AppImage ships the app, WebKit and the MLX runtime (`libmlx.so` / `libmlxc.so`), not the ~2.4 GB CUDA SDK. Put the toolkit libraries on the dynamic linker path (for example `/usr/local/cuda/lib64` on `LD_LIBRARY_PATH`); if a library is missing, `danqing-api` and the desktop app name the missing file at startup.
+
 Download a `danmo-make-linux-mlx-cuda-x86_64-*.tar.gz` server package when it is attached to the release, then run:
 
 ```bash

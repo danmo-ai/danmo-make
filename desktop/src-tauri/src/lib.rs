@@ -84,6 +84,31 @@ fn sidecar_exe(app: &AppHandle) -> Result<PathBuf, String> {
     ))
 }
 
+/// Shared libraries the sidecar links but the host does not provide.
+///
+/// The Linux pack deliberately keeps the CUDA toolkit on the host instead of
+/// bundling ~2.4 GB of cublas/cusolver/cuDNN into the AppImage, so a machine
+/// without CUDA fails inside the dynamic loader with a message that names one
+/// library and no context. Resolve the whole list up front and say what to
+/// install. Best-effort: if `ldd` is unavailable the spawn path still reports
+/// the loader error.
+#[cfg(target_os = "linux")]
+fn missing_shared_libraries(exe: &Path) -> Vec<String> {
+    let Ok(output) = Command::new("ldd").arg(exe).output() else {
+        return Vec::new();
+    };
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| {
+            let (name, resolution) = line.split_once("=>")?;
+            resolution
+                .trim()
+                .starts_with("not found")
+                .then(|| name.trim().to_string())
+        })
+        .collect()
+}
+
 #[cfg(not(debug_assertions))]
 fn wait_for_main_window(app: &AppHandle) -> Result<(), String> {
     for _ in 0..100 {
@@ -427,6 +452,20 @@ fn start_sidecar(app: &AppHandle) -> Result<u16, String> {
     );
 
     let exe = sidecar_exe(app)?;
+    #[cfg(target_os = "linux")]
+    {
+        let missing = missing_shared_libraries(&exe);
+        if !missing.is_empty() {
+            return Err(format!(
+                "danqing-api cannot start: missing shared libraries: {}.\n\
+                 The Linux desktop package does not bundle the CUDA toolkit. \
+                 Install CUDA 12.x and cuDNN 9 from NVIDIA, make sure their libraries \
+                 are on the dynamic linker path (for example /usr/local/cuda/lib64), \
+                 then start Danmo Make again.",
+                missing.join(", ")
+            ));
+        }
+    }
     let cwd = exe
         .parent()
         .ok_or_else(|| format!("sidecar has no parent dir: {}", exe.display()))?;

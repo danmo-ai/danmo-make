@@ -155,6 +155,13 @@ fn main() {
             ));
         }
         if cuda {
+            // MLX links NCCL whenever it is installed on the build host. NCCL is
+            // only used by MLX's distributed (multi-node) launch, which this
+            // product never uses, and the link turns into a hard DT_NEEDED on
+            // libnccl.so.2 — a library that is not part of a CUDA install, so
+            // every packaged libmlx.so would fail to load on a normal host.
+            // Force MLX's no_nccl path.
+            configure.arg("-DCMAKE_DISABLE_FIND_PACKAGE_NCCL=ON");
             let archs = env::var("MLX_CUDA_ARCHITECTURES")
                 .or_else(|_| env::var("CMAKE_CUDA_ARCHITECTURES"))
                 .unwrap_or_else(|_| "75;80;86;89;90".into());

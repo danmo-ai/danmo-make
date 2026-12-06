@@ -36,12 +36,25 @@ bash "$SCRIPT_DIR/prepare_tauri_resources.sh"
 bash "$SCRIPT_DIR/ensure_tauri_resource_stub.sh"
 rustup target add x86_64-unknown-linux-gnu
 export CI="${CI:-true}"
-# The GPU driver libraries belong to the user's driver install, not to the app:
-# they are missing on build machines without a GPU, and copying a build-time stub
-# into the AppImage would shadow the real driver on user machines. linuxdeploy
-# reads this list itself (semicolon separated, fnmatch patterns), so a missing
-# libcuda becomes a warning instead of "Could not find dependency".
-export LINUXDEPLOY_EXCLUDED_LIBRARIES="${LINUXDEPLOY_EXCLUDED_LIBRARIES:-libcuda.so*;libnvidia-ml.so*;libnvidia-ptxjitcompiler.so*}"
+# linuxdeploy copies every DT_NEEDED library it can resolve into the AppImage.
+# For an MLX CUDA sidecar that means the whole host CUDA toolkit — cublasLt,
+# cusolver, cusparse, cufft, nvrtc, nvJitLink, cuDNN and NCCL — about 2.4 GB,
+# which is why the AppImage used to be ~2 GiB. Those libraries are part of the
+# user's CUDA install (the .deb never bundled them either), so keep them on the
+# host and fail at startup with a clear message instead of shipping them.
+# The GPU driver itself (libcuda / nvidia-ml) is likewise driver-owned: it is
+# absent on GPU-less build machines, and a build-time stub inside the AppImage
+# would shadow the real driver.
+# linuxdeploy reads this list itself (semicolon separated, fnmatch patterns), so
+# every hit becomes a warning instead of "Could not find dependency".
+CUDA_HOST_LIBS=(
+  'libcuda.so*' 'libnvidia-*'
+  'libcudart.so*' 'libcublas.so*' 'libcublasLt.so*' 'libcusolver.so*'
+  'libcusparse.so*' 'libcufft.so*' 'libcurand.so*' 'libnvrtc.so*'
+  'libnvJitLink.so*' 'libnccl.so*' 'libcudnn*.so*'
+)
+CUDA_EXCLUDES="$(IFS=';'; printf '%s' "${CUDA_HOST_LIBS[*]}")"
+export LINUXDEPLOY_EXCLUDED_LIBRARIES="${LINUXDEPLOY_EXCLUDED_LIBRARIES:-$CUDA_EXCLUDES}"
 # `-v` matters: at the default verbosity the AppImage bundler swallows the
 # output of linuxdeploy and only reports "failed to run linuxdeploy". With
 # info verbosity the bundler keeps stderr and puts it in the error.

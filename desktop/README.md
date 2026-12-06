@@ -43,6 +43,12 @@ Product name: Danmo Make. Technical ids remain `danqing-*` ([AGENTS.md](../AGENT
 - **Node.js**（`npm`）
 - Linux 桌面另需 WebKitGTK 等（本地 `make pack-linux-desktop`；CI 视 workflow 而定）
 
+### Linux 运行时依赖（CUDA 不自带）
+
+Linux 的 AppImage / `.deb` / server `.tar.gz` **不打包 CUDA 与 cuDNN**：这些属于用户的驱动与 CUDA 安装（AppImage 原本因此膨胀到约 2 GiB，其中 cublasLt 749 MB、cusparse 485 MB、nccl 411 MB、cusolver 301 MB、cufft 290 MB）。运行前需在本机安装 **NVIDIA 驱动 + CUDA 12.x + cuDNN 9**，并让库进入动态链接器搜索路径（例如 `/usr/local/cuda/lib64` 加入 `LD_LIBRARY_PATH`）。
+
+缺库时不会静默降级：桌面壳在启动 sidecar 前用 `ldd` 解析 `danqing-api`，把缺失的库列在启动错误页上；server 包的 `run.sh` 直接由动态链接器报错。MLX 的 NCCL 分布式后端在构建期关闭，因此 `libmlx.so` 不依赖 `libnccl.so.2`。
+
 ## 开发（`make dev-desktop`）
 
 ```bash
