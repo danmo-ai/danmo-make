@@ -33,12 +33,18 @@ fn main() {
         .map(|n| n.get().to_string())
         .unwrap_or_else(|_| "1".to_string());
 
+    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+
     let mut configure = Command::new("cmake");
     configure
         .arg("-S")
         .arg(&ggml_src)
         .arg("-B")
         .arg(&build_dir)
+        // Single-config generators (Makefiles, Ninja) default to an empty build
+        // type: no optimisation, assertions on. Under MSVC that compiles against
+        // the debug CRT and the final link then fails on `_CrtDbgReport`.
+        .arg("-DCMAKE_BUILD_TYPE=Release")
         .arg("-DGGML_NATIVE=OFF")
         .arg("-DGGML_CCACHE=OFF")
         .arg("-DBUILD_SHARED_LIBS=OFF")
@@ -58,6 +64,17 @@ fn main() {
         // (GPU inference runs on MLX), and linking it would add a libnccl
         // DT_NEEDED to the sidecar bundle that it does not ship.
         configure.arg("-DGGML_CUDA_NCCL=OFF");
+    }
+    if target_os == "windows" {
+        // Single-config Ninja keeps Release static libs directly in src/
+        // instead of the src/Release/ a Visual Studio multi-config build adds.
+        // Ninja has no default toolchain: pin MSVC like MLX's own Windows CI.
+        configure
+            .arg("-G")
+            .arg("Ninja")
+            .arg("-DCMAKE_C_COMPILER=cl")
+            .arg("-DCMAKE_CXX_COMPILER=cl")
+            .arg("-DCMAKE_RC_COMPILER=rc");
     }
     let status = configure.status().expect("cmake configure");
     if !status.success() {
@@ -120,12 +137,12 @@ fn main() {
         println!("cargo:rustc-link-lib=framework=MetalKit");
         println!("cargo:rustc-link-lib=framework=Accelerate");
     }
-    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
-    // Apple Clang has libc++; GNU/Linux toolchains use libstdc++.
+    // Apple Clang has libc++; GNU/Linux toolchains use libstdc++. MSVC links the
+    // C++ runtime through the default library directives in the ggml objects.
     if target_os == "macos" || target_os == "ios" {
         println!("cargo:rustc-link-lib=framework=Accelerate");
         println!("cargo:rustc-link-lib=c++");
-    } else {
+    } else if target_os != "windows" {
         println!("cargo:rustc-link-lib=stdc++");
         println!("cargo:rustc-link-lib=pthread");
         println!("cargo:rustc-link-lib=dl");
@@ -161,9 +178,59 @@ fn main() {
         builder = builder.clang_arg(arg);
     }
     let bindings = builder.generate().expect("bindgen ggml headers");
-    bindings
-        .write_to_file(out.join("bindings.rs"))
-        .expect("write bindings");
+    // Windows bindgen sees the MSVC ABI, where every C enum is `int` (i32),
+    // while the System V ABI gives non-negative enums `unsigned int` (u32). The
+    // engine and the GGUF reader index tensors by `ggml_type` as u32, so pin the
+    // aliases to the Linux/macOS width. Enums with negative enumerators
+    // (`ggml_status`, `ggml_ftype`, `ggml_sched_prio`) keep `int`.
+    let source = normalize_enum_widths(bindings.to_string());
+    std::fs::write(out.join("bindings.rs"), source).expect("write bindings");
+}
+
+/// Rewrite non-negative C enum aliases from `c_int` to `c_uint`.
+///
+/// bindgen emits one `pub const <NAME>_<VARIANT>: <enum> = <value>;` per
+/// enumerator, so a type with only non-negative enumerators is an enum that the
+/// SysV ABI makes unsigned. Typedefs of `int` have no constants and are left
+/// alone.
+fn normalize_enum_widths(source: String) -> String {
+    use std::collections::BTreeMap;
+    let mut signed: BTreeMap<String, bool> = BTreeMap::new();
+    for line in source.lines() {
+        let Some(rest) = line.trim().strip_prefix("pub const ") else {
+            continue;
+        };
+        let Some((declaration, value)) = rest.trim_end_matches(';').split_once('=') else {
+            continue;
+        };
+        let Some((_, ty)) = declaration.split_once(':') else {
+            continue;
+        };
+        let ty = ty.trim();
+        if !ty.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            continue;
+        }
+        let negative = value.trim().starts_with('-');
+        let entry = signed.entry(ty.to_string()).or_insert(false);
+        *entry = *entry || negative;
+    }
+
+    let mut output = String::with_capacity(source.len());
+    for line in source.lines() {
+        let trimmed = line.trim();
+        let unsigned = trimmed
+            .strip_prefix("pub type ")
+            .and_then(|rest| rest.split_once('='))
+            .filter(|(name, value)| value.trim() == "::std::os::raw::c_int;")
+            .map(|(name, _)| name.trim().to_string())
+            .filter(|name| signed.get(name).is_some_and(|negative| !negative));
+        match unsigned {
+            Some(name) => output.push_str(&format!("pub type {name} = ::std::os::raw::c_uint;")),
+            None => output.push_str(line),
+        }
+        output.push('\n');
+    }
+    output
 }
 
 /// Directory holding the link-time CUDA driver library (`libcuda.so`).
@@ -173,6 +240,7 @@ fn main() {
 /// here instead of surfacing a bare `cannot find -lcuda` at the end of a long
 /// `danqing-api` link.
 fn cuda_driver_library_dir() -> PathBuf {
+    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let mut roots: Vec<PathBuf> = Vec::new();
     for key in ["CUDA_HOME", "CUDA_PATH"] {
         if let Some(value) = env::var_os(key) {
@@ -182,19 +250,32 @@ fn cuda_driver_library_dir() -> PathBuf {
     roots.push(PathBuf::from("/usr/local/cuda"));
     let mut candidates: Vec<PathBuf> = Vec::new();
     for root in &roots {
+        if target_os == "windows" {
+            // The Windows toolkit keeps import libraries (cuda.lib, cudart.lib)
+            // in lib/x64 instead of the ELF layouts below.
+            candidates.push(root.join("lib/x64"));
+            candidates.push(root.join("lib"));
+            continue;
+        }
         for relative in ["lib64/stubs", "lib/stubs", "lib64", "lib"] {
             candidates.push(root.join(relative));
         }
     }
     candidates.push(PathBuf::from("/usr/lib/x86_64-linux-gnu"));
+    let driver_library = if target_os == "windows" {
+        "cuda.lib"
+    } else {
+        "libcuda.so"
+    };
     for candidate in &candidates {
-        if candidate.join("libcuda.so").is_file() {
+        if candidate.join(driver_library).is_file() {
             return candidate.clone();
         }
     }
     panic!(
-        "ggml CUDA build cannot find libcuda.so; set CUDA_HOME to a toolkit that \
-         ships lib64/stubs/libcuda.so"
+        "ggml CUDA build cannot find {driver_library}; set CUDA_HOME to a toolkit that \
+         ships the CUDA driver import library (lib64/stubs/libcuda.so on Linux, \
+         lib/x64/cuda.lib on Windows)"
     );
 }
 

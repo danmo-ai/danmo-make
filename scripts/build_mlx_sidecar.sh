@@ -5,7 +5,7 @@
 # Features:
 #   macOS  → metal,mlx-metal
 #   Linux  → mlx-cuda when nvcc is on PATH (toolkit only; no GPU needed to compile)
-#   Windows → vulkan (+ cuda if CUDA_PATH is set)
+#   Windows → mlx-cuda (toolkit only; CUDA/cuDNN DLLs stay on the host)
 #
 # Override: DANQING_SIDECAR_FEATURES=mlx-cuda,metal,... (comma-separated).
 #
@@ -23,9 +23,13 @@ if [[ -n "${DANQING_SIDECAR_FEATURES:-}" ]]; then
 else
   case "$OS_NAME" in
     MINGW*|MSYS*|CYGWIN*)
-      FEATURES+=(vulkan)
-      if [[ -n "${CUDA_PATH:-}" ]] || command -v nvcc >/dev/null 2>&1; then
-        FEATURES+=(mlx-cuda)
+      # Windows has no Metal. The product runtime is MLX, and MLX's only GPU
+      # backend on Windows is CUDA; a Vulkan/ggml fallback is not a product path.
+      FEATURES+=(mlx-cuda)
+      if ! command -v nvcc >/dev/null 2>&1; then
+        echo "ERROR: Windows sidecar requires the CUDA toolkit (nvcc on PATH)." >&2
+        echo "       Install CUDA 12.x, then run inside a Developer Command Prompt." >&2
+        exit 1
       fi
       ;;
     Darwin)
@@ -225,6 +229,35 @@ stage_linux_mlx_runtime() {
   echo "MLX runtime staged from $lib_dir ($(ls "$DST"/libmlx* "$DST"/libjaccl* 2>/dev/null | wc -l | tr -d ' ') libs)"
 }
 
+stage_windows_mlx_runtime() {
+  local lib_file lib_dir name
+  lib_file="$(find_newest "$PROFILE_DIR/build" 'mlxc.dll')"
+  if [[ -z "$lib_file" || ! -f "$lib_file" ]]; then
+    echo "ERROR: mlxc.dll not found under $PROFILE_DIR/build (*danmo-mlx-sys*/out/lib)" >&2
+    echo "       Rebuild with mlx-cuda (got features: ${FEATURES[*]:-none})" >&2
+    exit 1
+  fi
+  lib_dir="$(dirname "$lib_file")"
+  for name in mlxc.dll mlx.dll; do
+    if [[ ! -f "$lib_dir/$name" ]]; then
+      echo "ERROR: missing MLX runtime library: $lib_dir/$name" >&2
+      exit 1
+    fi
+    cp -a "$lib_dir/$name" "$DST/$name"
+  done
+  # MLX's Windows CPU path links the prebuilt OpenBLAS DLL from FetchContent.
+  local openblas
+  openblas="$(find_newest "$PROFILE_DIR/build" 'libopenblas.dll')"
+  if [[ -z "$openblas" || ! -f "$openblas" ]]; then
+    echo "ERROR: libopenblas.dll not found under $PROFILE_DIR/build (*openblas*)" >&2
+    exit 1
+  fi
+  cp -a "$openblas" "$DST/libopenblas.dll"
+  # CUDA and cuDNN DLLs stay on the host (same policy as the Linux package):
+  # danqing-api discovers them and adds their directories to its DLL search path.
+  echo "MLX runtime staged from $lib_dir (mlxc.dll, mlx.dll, libopenblas.dll)"
+}
+
 if [[ "$needs_mlx_runtime" -eq 1 ]]; then
   case "$OS_NAME" in
     Darwin)
@@ -232,6 +265,9 @@ if [[ "$needs_mlx_runtime" -eq 1 ]]; then
       ;;
     Linux)
       stage_linux_mlx_runtime
+      ;;
+    MINGW*|MSYS*|CYGWIN*)
+      stage_windows_mlx_runtime
       ;;
   esac
 fi

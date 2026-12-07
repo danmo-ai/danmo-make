@@ -60,6 +60,7 @@ When the user asks to build/release:
 CI (`release.yml` on `v*` tags) publishes:
 - macOS desktop `.dmg` (`metal,mlx-metal`)
 - Linux desktop `.AppImage` + `.deb` (`mlx-cuda`, toolkit+cuDNN, no GPU)
+- Windows desktop NSIS `.exe` (`mlx-cuda`, toolkit+cuDNN on the host, no GPU required to build)
 - Linux server `.tar.gz` (`mlx-cuda`)
 
 ## Notes

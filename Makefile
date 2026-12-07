@@ -1,7 +1,7 @@
 .PHONY: help clean dev start stop dev-desktop test lint \
 	frontend-install frontend-dev frontend-build frontend-typecheck frontend-canvas-unit frontend-production-unit \
 	pack-prereqs pack-mlx-sidecar pack-windows-sidecar \
-	pack-macos-desktop pack-linux-desktop pack-linux-server set-release-secrets
+	pack-macos-desktop pack-linux-desktop pack-windows-desktop pack-linux-server set-release-secrets
 
 RELEASE_VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 FRONTEND_DIR := $(CURDIR)/frontend
@@ -16,9 +16,10 @@ help:
 	@echo "  lint                   cargo fmt --check"
 	@echo "  frontend-install | frontend-dev | frontend-build | frontend-typecheck | frontend-canvas-unit | frontend-production-unit"
 	@echo "  pack-mlx-sidecar       release danqing-api (mlx-metal / mlx-cuda)"
-	@echo "  pack-windows-sidecar   same binary; Vulkan, CUDA when the toolkit is present"
+	@echo "  pack-windows-sidecar   same binary; MLX CUDA (toolkit on PATH)"
 	@echo "  pack-macos-desktop     macOS arm64 .app/.dmg"
 	@echo "  pack-linux-desktop     Linux x86_64 AppImage/.deb"
+	@echo "  pack-windows-desktop   Windows x86_64 NSIS installer (NVIDIA CUDA host)"
 	@echo "  pack-linux-server      headless tar.gz (mlx-cuda danqing-api + frontend)"
 	@echo "  set-release-secrets    写入 GitHub APPLE_* 发布 secrets（证书从钥匙串导出）"
 
@@ -79,6 +80,10 @@ pack-macos-desktop: pack-prereqs
 pack-linux-desktop: pack-prereqs
 	@chmod +x scripts/*.sh
 	@RELEASE_VERSION=$(RELEASE_VERSION) ./scripts/pack_desktop_linux.sh
+
+pack-windows-desktop: pack-prereqs
+	@chmod +x scripts/*.sh
+	@RELEASE_VERSION=$(RELEASE_VERSION) bash scripts/pack_desktop_windows.sh
 
 pack-linux-server: frontend-build
 	@chmod +x scripts/*.sh

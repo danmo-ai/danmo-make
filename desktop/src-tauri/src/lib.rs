@@ -109,6 +109,82 @@ fn missing_shared_libraries(exe: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Directories that hold the host CUDA / cuDNN DLLs on Windows.
+///
+/// Recursively collects DLL directories under `CUDA_PATH` (or the default
+/// toolkit install) and `CUDNN_PATH` (or the default cuDNN install): a plain
+/// archive root, the `bin/<toolkit>/x64` installer layout, and the
+/// `bin/x64` redistributable layout all match.
+#[cfg(windows)]
+fn windows_cuda_dirs() -> Vec<PathBuf> {
+    let program_files = std::env::var_os("ProgramFiles")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Program Files"));
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for key in [
+        "CUDA_PATH",
+        "CUDA_HOME",
+        "CUDNN_PATH",
+        "CUDNN_HOME",
+        "CUDNN_ROOT",
+    ] {
+        if let Some(value) = std::env::var_os(key) {
+            roots.push(PathBuf::from(value));
+        }
+    }
+    for toolkits in [
+        program_files
+            .join("NVIDIA GPU Computing Toolkit")
+            .join("CUDA"),
+        program_files.join("NVIDIA").join("CUDNN"),
+    ] {
+        if let Ok(entries) = std::fs::read_dir(&toolkits) {
+            roots.extend(
+                entries
+                    .flatten()
+                    .map(|entry| entry.path())
+                    .filter(|path| path.is_dir()),
+            );
+        }
+    }
+    let mut dirs = Vec::new();
+    for root in roots {
+        collect_dll_dirs(&root, 0, &mut dirs);
+    }
+    dirs.sort();
+    dirs.dedup();
+    dirs
+}
+
+#[cfg(windows)]
+fn collect_dll_dirs(root: &Path, depth: usize, dirs: &mut Vec<PathBuf>) {
+    if depth > 3 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    let mut has_dll = false;
+    let mut children = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            children.push(path);
+        } else if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("dll"))
+        {
+            has_dll = true;
+        }
+    }
+    if has_dll {
+        dirs.push(root.to_path_buf());
+    }
+    for child in children {
+        collect_dll_dirs(&child, depth + 1, dirs);
+    }
+}
+
 #[cfg(not(debug_assertions))]
 fn wait_for_main_window(app: &AppHandle) -> Result<(), String> {
     for _ in 0..100 {
@@ -412,6 +488,21 @@ fn prepare_api_log(user_dir: &Path) -> Result<PathBuf, String> {
     Ok(log_path)
 }
 
+/// Windows reports a missing import DLL as exit status `0xC0000135`
+/// (`STATUS_DLL_NOT_FOUND`), which the product surfaces as a bare code.
+fn dll_not_found_hint(status: &std::process::ExitStatus) -> &'static str {
+    #[cfg(windows)]
+    {
+        if status.code() == Some(-1073741515) {
+            return "\nA required DLL was not found. This build runs MLX on CUDA: \
+                    install the NVIDIA driver, CUDA 12.x and cuDNN 9, and set \
+                    CUDA_PATH / CUDNN_PATH if they are not in the default location.";
+        }
+    }
+    let _ = status;
+    ""
+}
+
 fn fail_if_exited_immediately(
     child: &mut Child,
     data_dir: &Path,
@@ -424,7 +515,8 @@ fn fail_if_exited_immediately(
         Ok(Some(status)) => {
             clear_pid_files(data_dir);
             Err(format!(
-                "API process exited immediately ({status}). log tail:\n{}",
+                "API process exited immediately ({status}).{} log tail:\n{}",
+                dll_not_found_hint(&status),
                 log_tail(log_path, 40)
             ))
         }
@@ -475,6 +567,35 @@ fn start_sidecar(app: &AppHandle) -> Result<u16, String> {
         .env("DANQING_HTTP_HOST", "127.0.0.1")
         .env("DANQING_HTTP_PORT", port.to_string())
         .env("DANQING_USER_DATA_DIR", user_dir.as_os_str());
+    #[cfg(windows)]
+    {
+        // Windows has no Metal: the sidecar runs MLX CUDA and the toolkit stays
+        // on the host (same policy as the Linux package). The child inherits
+        // PATH, so hand it the discovered CUDA / cuDNN directories before the
+        // loader resolves the sidecar's imports.
+        let dirs = windows_cuda_dirs();
+        if dirs.is_empty() {
+            return Err("danqing-api cannot start: CUDA was not found.\n\
+                 This Windows build runs MLX on CUDA. Install the NVIDIA driver, \
+                 the CUDA toolkit (12.x) and cuDNN 9 from NVIDIA, then start \
+                 Danmo Make again. Set CUDA_PATH / CUDNN_PATH if the install is \
+                 not in the default location."
+                .to_string());
+        }
+        let mut search = dirs.clone();
+        search.extend(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        ));
+        let joined = std::env::join_paths(search).map_err(|e| e.to_string())?;
+        cmd.env("PATH", joined);
+        eprintln!(
+            "[sidecar] CUDA DLL dirs: {}",
+            dirs.iter()
+                .map(|dir| dir.display().to_string())
+                .collect::<Vec<_>>()
+                .join("; ")
+        );
+    }
     #[cfg(target_os = "macos")]
     {
         let mlx_lib = cwd.join("_internal").join("mlx").join("lib");

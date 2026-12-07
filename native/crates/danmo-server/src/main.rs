@@ -1,6 +1,8 @@
 //! Axum entry. Binary name stays `danqing-api` so the desktop sidecar path is unchanged.
 
 mod app;
+#[cfg(all(windows, feature = "mlx-cuda"))]
+mod cuda_runtime;
 mod download;
 mod engine_host;
 mod llm;
@@ -8,8 +10,37 @@ mod product;
 mod production;
 mod setup;
 
+/// Make the host CUDA / cuDNN DLLs visible to MLX's delay-loaded imports.
+///
+/// Windows has no Metal; the sidecar runs MLX CUDA and expects the NVIDIA
+/// toolkit on the host (same policy as the Linux desktop package). Fail loud
+/// with install instructions instead of dying later inside a CUDA kernel.
+fn prepare_host_cuda() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(all(windows, feature = "mlx-cuda"))]
+    {
+        let dirs = cuda_runtime::dll_dirs()
+            .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
+        let mut search = dirs.clone();
+        search.extend(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        ));
+        let joined = std::env::join_paths(search)
+            .map_err(|error| format!("CUDA PATH setup failed: {error}"))?;
+        std::env::set_var("PATH", joined);
+        eprintln!(
+            "[backend] CUDA DLL dirs: {}",
+            dirs.iter()
+                .map(|dir| dir.display().to_string())
+                .collect::<Vec<_>>()
+                .join("; ")
+        );
+    }
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    prepare_host_cuda()?;
     let port: u16 = match std::env::var("DANQING_HTTP_PORT") {
         Ok(value) => value.parse()?,
         Err(_) => 7800,

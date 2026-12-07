@@ -13,6 +13,7 @@ fi
 
 src=""
 for candidate in \
+  "$BASE/x86_64-pc-windows-msvc/release/bundle" \
   "$BASE/x86_64-unknown-linux-gnu/release/bundle" \
   "$BASE/aarch64-apple-darwin/release/bundle" \
   "$BASE/release/bundle"

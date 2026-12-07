@@ -18,4 +18,13 @@ echo "==> Stage sidecar for Tauri: desktop/src-tauri/danqing-api"
 rm -rf "$DST"
 mkdir -p "$(dirname "$DST")"
 cp -a "$SRC" "$DST"
+# The desktop window navigates to the sidecar's HTTP root, and `danqing-api`
+# serves `frontend/dist` relative to its own working directory (the sidecar dir).
+# Ship the built web UI there so a packaged desktop app is not a 404.
+if [[ -f "$DQ_FRONTEND_DIST/index.html" ]]; then
+  rm -rf "$DST/frontend/dist"
+  mkdir -p "$DST/frontend"
+  cp -a "$DQ_FRONTEND_DIST" "$DST/frontend/dist"
+  echo "==> Stage web UI for the sidecar: danqing-api/frontend/dist"
+fi
 bash "$SCRIPT_DIR/ensure_tauri_resource_stub.sh"

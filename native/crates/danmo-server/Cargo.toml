@@ -16,7 +16,9 @@ vulkan = ["danmo-engine/vulkan"]
 metal = ["danmo-engine/metal"]
 mlx = ["danmo-engine/mlx", "danmo-resolve/mlx", "dep:danmo-mlx", "dep:danmo-mlx-sys"]
 mlx-metal = ["mlx", "metal", "danmo-engine/mlx-metal", "danmo-mlx/metal"]
-mlx-cuda = ["mlx", "cuda", "danmo-engine/mlx-cuda", "danmo-mlx/cuda"]
+# MLX CUDA does not imply the retired ggml CUDA backend: the generation path is
+# MLX only, so the sidecar does not link libcuda/cudart through ggml.
+mlx-cuda = ["mlx", "danmo-engine/mlx-cuda", "danmo-mlx/cuda"]
 
 [dependencies]
 danmo-engine = { path = "../danmo-engine" }

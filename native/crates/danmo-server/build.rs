@@ -6,6 +6,11 @@
 //! working once dylibs are colocated next to the binary.
 
 fn main() {
+    // Windows has no rpath: `mlx.dll` / `mlxc.dll` are staged next to the
+    // `.exe`, and the loader searches there first.
+    if std::env::var("CARGO_CFG_TARGET_OS").ok().as_deref() == Some("windows") {
+        return;
+    }
     for key in ["DEP_MLXC_LIB_DIR", "DEP_MLXC_PREBUILT_LIB_DIR"] {
         if let Ok(dir) = std::env::var(key) {
             println!("cargo:rustc-link-arg=-Wl,-rpath,{dir}");

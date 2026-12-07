@@ -1,11 +1,15 @@
 # Build Danmo Make release artifacts:
 #   - macOS desktop (.dmg) — danqing-api --features metal,mlx-metal
 #   - Linux desktop (AppImage + .deb) — danqing-api --features mlx-cuda (toolkit + cuDNN; no GPU)
+#   - Windows desktop (NSIS .exe) — danqing-api --features mlx-cuda (toolkit + cuDNN; no GPU)
 #   - Linux server (.tar.gz) — same mlx-cuda sidecar + frontend
 #
 # MLX/mlx-c: git submodules; compiled by danmo-mlx-sys. Linux installs CUDA 12.9 + cuDNN via
 # Linux jobs: nvidia/cuda 12.9 cudnn-devel image (skip apt CUDA install) +
 # scripts/ci_install_cuda_ubuntu.sh (compile-only; physical GPU not required).
+# Windows installs CUDA 12.9 via Jimver/cuda-toolkit and cuDNN from NVIDIA's
+# public redistributable archive (compile-only; no GPU needed). CUDA and cuDNN
+# stay on the host: the installer ships the sidecar and MLX only.
 #
 # Trigger: v* tags, or workflow_dispatch.
 name: Build Release Artifacts
@@ -318,6 +322,131 @@ jobs:
             danmo-make/out/desktop/bundle/**/*.deb
           if-no-files-found: error
 
+  build-windows-desktop:
+    name: Windows desktop (mlx-cuda)
+    runs-on: windows-2022
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Ada + Blackwell + Ampere. Every extra arch grows the nvcc compile time
+      # substantially; these cover the RTX 30/40/50 generations.
+      MLX_CUDA_ARCHITECTURES: "86;89;120"
+      # bindgen loads libclang from the runner's LLVM install.
+      LIBCLANG_PATH: C:\Program Files\LLVM\bin
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          path: danmo-make
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Checkout dq-ui
+        uses: actions/checkout@v4
+        with:
+          repository: danmo-ai/dq-ui
+          path: dq-ui
+
+      - name: Install CUDA toolkit
+        uses: Jimver/cuda-toolkit@v0.2.36
+        with:
+          cuda: "12.9.1"
+          method: "network"
+          # Runtime DLLs plus the SDK components that carry the import libraries
+          # and headers MLX compiles and links against (cublasLt, cufft,
+          # cusolver, nvrtc, cuda driver stub).
+          sub-packages: '["nvcc","cudart","cublas","cublas_dev","cufft","cufft_dev","cusolver","cusolver_dev","nvrtc","nvrtc_dev","visual_studio_integration"]'
+
+      - name: Install cuDNN
+        shell: pwsh
+        run: |
+          $zip = "$env:RUNNER_TEMP\cudnn.zip"
+          $url = "https://developer.download.nvidia.com/compute/cudnn/redist/cudnn/windows-x86_64/cudnn-windows-x86_64-9.23.2.1_cuda12-archive.zip"
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath "$env:RUNNER_TEMP\cudnn"
+          $root = Get-ChildItem "$env:RUNNER_TEMP\cudnn" -Directory | Select-Object -First 1
+          if (-not (Test-Path "$($root.FullName)\include\cudnn.h")) { throw "cuDNN include/cudnn.h missing" }
+          if (-not (Test-Path "$($root.FullName)\lib\x64\cudnn.lib")) { throw "cuDNN lib/x64/cudnn.lib missing" }
+          "CUDNN_PATH=$($root.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Set up MSVC x64 environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Verify mlx / mlx-c / ggml + nvcc
+        working-directory: danmo-make
+        run: |
+          test -f native/third_party/mlx/CMakeLists.txt
+          test -f native/third_party/mlx-c/CMakeLists.txt
+          test -f native/third_party/ggml/CMakeLists.txt
+          command -v nvcc
+          nvcc --version
+          command -v cmake
+          command -v ninja
+          command -v cl
+          echo "CUDNN_PATH=${CUDNN_PATH}"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install and build dq-ui
+        working-directory: ${{ github.workspace }}/dq-ui
+        run: |
+          npm install
+          npm run build
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            danmo-make/native -> target
+            danmo-make/desktop/src-tauri -> target
+          shared-key: windows-desktop-mlx-cuda
+
+      - name: Set release version
+        working-directory: danmo-make
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            ver="${GITHUB_REF_NAME#v}"
+          elif [[ -n "${{ inputs.version }}" ]]; then
+            ver="${{ inputs.version }}"
+          else
+            ver="$(git describe --tags --always --dirty)"
+          fi
+          echo "RELEASE_VERSION=${ver}" >> "$GITHUB_ENV"
+          echo "DANQING_DESKTOP_VERSION=${ver}" >> "$GITHUB_ENV"
+          echo "version=${ver}"
+
+      - name: Build Windows desktop (mlx-cuda)
+        working-directory: danmo-make
+        env:
+          RELEASE_VERSION: ${{ env.RELEASE_VERSION }}
+          DANQING_DESKTOP_VERSION: ${{ env.DANQING_DESKTOP_VERSION }}
+        run: bash scripts/pack_desktop_windows.sh
+
+      - name: Verify NSIS installer
+        working-directory: danmo-make
+        run: |
+          ls -laR out/desktop/bundle || true
+          test -n "$(find out/desktop/bundle -name '*.exe' -print -quit)"
+
+      - name: Upload Windows desktop artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: danmo-make-desktop-windows-mlx-cuda
+          path: danmo-make/out/desktop/bundle/**/*.exe
+          if-no-files-found: error
+
   build-linux-server:
     name: Linux server (mlx-cuda tar.gz)
     runs-on: ubuntu-22.04
@@ -469,7 +598,7 @@ jobs:
   publish-release:
     name: Publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [build-macos-desktop, build-linux-desktop, build-linux-server]
+    needs: [build-macos-desktop, build-linux-desktop, build-windows-desktop, build-linux-server]
     runs-on: ubuntu-latest
     steps:
       - name: Download macOS desktop
@@ -484,6 +613,12 @@ jobs:
           name: danmo-make-desktop-linux-mlx-cuda
           path: release-assets/linux-desktop
 
+      - name: Download Windows desktop
+        uses: actions/download-artifact@v4
+        with:
+          name: danmo-make-desktop-windows-mlx-cuda
+          path: release-assets/windows
+
       - name: Download Linux server
         uses: actions/download-artifact@v4
         with:
@@ -497,5 +632,6 @@ jobs:
             release-assets/macos/**/*.dmg
             release-assets/linux-desktop/**/*.AppImage
             release-assets/linux-desktop/**/*.deb
+            release-assets/windows/**/*.exe
             release-assets/linux-server/**/*.tar.gz
           fail_on_unmatched_files: true

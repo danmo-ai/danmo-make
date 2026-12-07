@@ -50,8 +50,8 @@ fn main() {
     if metal && target_os != "macos" {
         panic!("MLX Metal is only supported on macOS");
     }
-    if cuda && target_os != "linux" {
-        panic!("MLX CUDA is only supported on Linux");
+    if cuda && target_os != "linux" && target_os != "windows" {
+        panic!("MLX CUDA is only supported on Linux and Windows");
     }
     if !mlx_c_src.join("CMakeLists.txt").is_file() {
         panic!("mlx-c sources are missing; initialize native/third_party/mlx-c at v0.8.0");
@@ -120,6 +120,41 @@ fn main() {
             "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY={}",
             lib_dir.display()
         ));
+    if target_os == "windows" {
+        // A single-config Ninja build keeps Release artifacts in lib_dir without
+        // the `/Release` subdirectory a Visual Studio multi-config build adds.
+        // Ninja has no default toolchain: pin MSVC like MLX's own Windows CI.
+        configure
+            .arg("-G")
+            .arg("Ninja")
+            .arg("-DCMAKE_C_COMPILER=cl")
+            .arg("-DCMAKE_CXX_COMPILER=cl")
+            .arg("-DCMAKE_RC_COMPILER=rc");
+        if cuda {
+            // CUDA and cuDNN come from the host install at run time. Pointing
+            // MLX's delay-load hook at the directory that holds `mlx.dll`
+            // avoids baking the CI machine's absolute toolkit path into the
+            // shipped DLL; `danqing-api` adds the discovered host dirs to the
+            // process DLL search path before MLX resolves any symbol.
+            configure.arg("-DMLX_CUDA_BIN_DIR=.");
+            configure.arg("-DMLX_CUDNN_BIN_DIR=.");
+            // cuDNN is not where find_package looks on a plain redistributable
+            // archive: pass the extracted root explicitly (include/ + lib/x64).
+            for (env_key, cmake_key) in [
+                ("CUDNN_INCLUDE_PATH", "CUDNN_INCLUDE_PATH"),
+                ("CUDNN_LIBRARY_PATH", "CUDNN_LIBRARY_PATH"),
+            ] {
+                if let Ok(value) = env::var(env_key) {
+                    configure.arg(format!("-D{cmake_key}={}", value.trim().replace('\\', "/")));
+                }
+            }
+            if let Ok(root) = env::var("CUDNN_PATH") {
+                let root = root.trim().replace('\\', "/");
+                configure.arg(format!("-DCUDNN_INCLUDE_PATH={root}/include"));
+                configure.arg(format!("-DCUDNN_LIBRARY_PATH={root}"));
+            }
+        }
+    }
     if metal {
         let target = deployment_target();
         // MLX compiles its M5 tensor-unit (NAX) kernels only when the
@@ -193,13 +228,17 @@ fn main() {
     if let Some(prefix) = &prebuilt {
         let prefix_lib = prefix.join("lib");
         println!("cargo:rustc-link-search=native={}", prefix_lib.display());
-        println!("cargo:rustc-link-arg=-Wl,-rpath,{}", prefix_lib.display());
+        if target_os != "windows" {
+            println!("cargo:rustc-link-arg=-Wl,-rpath,{}", prefix_lib.display());
+        }
         println!("cargo:prebuilt_lib_dir={}", prefix_lib.display());
     }
     println!("cargo:rustc-link-lib=dylib=mlxc");
     println!("cargo:rustc-link-lib=dylib=mlx");
-    println!("cargo:rustc-link-arg=-Wl,-rpath,{}", lib_dir.display());
-    if cuda {
+    if target_os != "windows" {
+        println!("cargo:rustc-link-arg=-Wl,-rpath,{}", lib_dir.display());
+    }
+    if cuda && target_os != "windows" {
         // MLX's CMake build resolves CUDA itself, but the final `danqing-api`
         // link re-emits `-lcudart` / `-lcublas` and only sees the search paths
         // its build scripts declare.
@@ -208,7 +247,7 @@ fn main() {
     }
     if target_os == "macos" {
         println!("cargo:rustc-link-lib=c++");
-    } else {
+    } else if target_os != "windows" {
         println!("cargo:rustc-link-lib=stdc++");
         println!("cargo:rustc-link-lib=pthread");
         println!("cargo:rustc-link-lib=dl");

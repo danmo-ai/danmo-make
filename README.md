@@ -50,7 +50,19 @@ cd danmo-make-linux-mlx-cuda-x86_64-*
 ./run.sh
 ```
 
-Open **http://127.0.0.1:7800**. The package contains the native `danqing-api` server and built web UI. Linux desktop AppImage/`.deb` packages can also be built locally. Windows desktop packaging is not wired yet.
+Open **http://127.0.0.1:7800**. The package contains the native `danqing-api` server and built web UI. Linux desktop AppImage/`.deb` and Windows desktop NSIS `.exe` packages can also be built locally.
+
+### Windows — NVIDIA CUDA
+
+Windows has no Metal, so the desktop package is built with MLX CUDA and requires an NVIDIA GPU with the driver, the **CUDA 12.x toolkit and cuDNN 9** installed on the host. They are not bundled (same policy as Linux): the installer ships the app, WebView2, and the MLX runtime (`mlxc.dll` / `mlx.dll` / `libopenblas.dll`). `danqing-api` finds the toolkit through `CUDA_PATH` / `CUDNN_PATH` or the default `C:\Program Files\NVIDIA\...` locations and exits with install instructions when something is missing.
+
+Windows builds must run on Windows with the CUDA toolkit on `PATH` (a Developer Command Prompt / `vcvars64.bat` shell):
+
+```bash
+make pack-windows-desktop   # out/desktop/bundle/nsis/*-setup.exe
+```
+
+CI (`release.yml` on `v*` tags) publishes the NSIS installer from `windows-2022` with CUDA 12.9 and cuDNN 9.
 
 ### Run from source
 

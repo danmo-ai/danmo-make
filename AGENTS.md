@@ -120,14 +120,17 @@ Layout, cache keys, and the dtype policy: [docs/engine_architecture.md](docs/eng
 
 The product generation path is **MLX only**: build `danqing-api` with `metal,mlx-metal` (macOS) or `mlx-cuda` (Linux). There is no runtime Python stack and no GGUF product path. `DANQING_MLX_DEVICE` is not implemented; do not document it as a working switch. `GET /api/system/health` returns the selected backend, the reason, and the probe summary. Task logs carry a `[backend]` prefix.
 
-`scripts/build_mlx_sidecar.sh` builds the release sidecar into `out/sidecar/danqing-api/` with `metal,mlx-metal` on macOS and `mlx-cuda` on Linux when `nvcc` is present (CUDA toolkit only; no GPU needed to compile). Override with `DANQING_SIDECAR_FEATURES`. CI uses the NVIDIA CUDA devel container and `scripts/ci_install_cuda_ubuntu.sh` for env only.
+`scripts/build_mlx_sidecar.sh` builds the release sidecar into `out/sidecar/danqing-api/` with `metal,mlx-metal` on macOS, `mlx-cuda` on Linux when `nvcc` is present, and `mlx-cuda` on Windows (CUDA toolkit only; no GPU needed to compile). Override with `DANQING_SIDECAR_FEATURES`. Linux CI uses the NVIDIA CUDA devel container and `scripts/ci_install_cuda_ubuntu.sh` for env only; Windows CI installs CUDA 12.9 (`Jimver/cuda-toolkit`) and cuDNN 9 from NVIDIA's public archive.
 
 Linux packages do **not** bundle CUDA or cuDNN. `scripts/pack_desktop_linux.sh` passes `LINUXDEPLOY_EXCLUDED_LIBRARIES` so linuxdeploy leaves the host CUDA toolkit out of the AppImage (it would otherwise pull in ~2.4 GB of cublasLt/cusolver/cusparse/cufft/cuDNN/NCCL and make the AppImage ~2 GiB); the host needs CUDA 12.x + cuDNN 9, and the desktop shell resolves missing libraries with `ldd` before spawning the sidecar. `danmo-mlx-sys` configures MLX with `CMAKE_DISABLE_FIND_PACKAGE_NCCL=ON` so `libmlx.so` never depends on `libnccl.so.2`.
+
+Windows packages follow the same host-CUDA policy. Windows has no Metal, so the only MLX GPU backend is CUDA; `scripts/pack_desktop_windows.sh` builds the NSIS `.exe` with the sidecar plus `mlxc.dll` / `mlx.dll` / `libopenblas.dll`. The host needs the NVIDIA driver, CUDA 12.x and cuDNN 9. `danqing-api` discovers the install (`CUDA_PATH` / `CUDNN_PATH`, then the default `C:\Program Files\NVIDIA\...` locations), prepends the DLL directories to its `PATH`, and exits with install instructions when they are missing; the desktop shell does the same for the child process. `mlx-cuda` no longer pulls in the retired ggml CUDA backend, so the sidecar does not link `cudart`/`cublas` through ggml.
 
 ```bash
 make pack-mlx-sidecar
 make pack-macos-desktop
 make pack-linux-desktop
+make pack-windows-desktop
 make pack-linux-server
-make pack-windows-sidecar  # sidecar only; Windows desktop packaging is not wired
+make pack-windows-sidecar  # sidecar only
 ```
