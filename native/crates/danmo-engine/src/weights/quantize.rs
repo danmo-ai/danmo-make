@@ -380,42 +380,24 @@ fn copy_rest(src: &Path, dst: &Path, recipe: &QuantRecipe) -> Result<()> {
     let owns_root = owned
         .iter()
         .any(|component| component.as_os_str().is_empty());
-    let entries =
-        fs::read_dir(src).map_err(|error| fail("quantization", src, error.to_string()))?;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let name = entry.file_name();
-        let relative = PathBuf::from(&name);
-        if owned.iter().any(|component| component == &relative) {
-            continue;
-        }
-        if name == "bundle.manifest.json" {
-            continue;
-        }
-        if recipe
-            .exclude
-            .iter()
-            .any(|entry| name.as_os_str() == entry.as_str())
-        {
-            continue;
-        }
-        if owns_root && path.is_file() {
-            continue;
-        }
-        let target = dst.join(&name);
-        if path.is_dir() {
-            copy_dir(&path, &target)?;
-        } else {
-            fs::copy(&path, &target)
-                .map_err(|error| fail("quantization", &path, format!("copy: {error}")))?;
-        }
-    }
-    Ok(())
+    copy_unowned(src, dst, Path::new(""), &owned, owns_root, recipe)
 }
 
-fn copy_dir(from: &Path, to: &Path) -> Result<()> {
-    fs::create_dir_all(to)
-        .map_err(|error| fail("quantization", to, format!("create dir: {error}")))?;
+/// Recursive half of [`copy_rest`]; `relative` is `from`'s path inside the
+/// bundle root.
+///
+/// A component may be nested (`dit/blocks`). Only that directory was rewritten
+/// in place, so its ancestors are walked entry by entry: copying `dit/`
+/// wholesale would put the dense originals back over the quantized shards.
+fn copy_unowned(
+    from: &Path,
+    to: &Path,
+    relative: &Path,
+    owned: &[PathBuf],
+    owns_root: bool,
+    recipe: &QuantRecipe,
+) -> Result<()> {
+    let at_root = relative.as_os_str().is_empty();
     let entries =
         fs::read_dir(from).map_err(|error| fail("quantization", from, error.to_string()))?;
     for entry in entries.flatten() {
@@ -424,9 +406,32 @@ fn copy_dir(from: &Path, to: &Path) -> Result<()> {
         if name == ".install-hook-incomplete" {
             continue;
         }
+        if at_root
+            && (name == "bundle.manifest.json"
+                || recipe
+                    .exclude
+                    .iter()
+                    .any(|entry| name.as_os_str() == entry.as_str()))
+        {
+            continue;
+        }
+        let child = if at_root {
+            PathBuf::from(&name)
+        } else {
+            relative.join(&name)
+        };
+        // The component itself was rewritten in place by `rewrite_shard`.
+        if owned.iter().any(|component| component == &child) {
+            continue;
+        }
+        if owns_root && at_root && path.is_file() {
+            continue;
+        }
         let target = to.join(&name);
         if path.is_dir() {
-            copy_dir(&path, &target)?;
+            fs::create_dir_all(&target)
+                .map_err(|error| fail("quantization", &target, format!("create dir: {error}")))?;
+            copy_unowned(&path, &target, &child, owned, owns_root, recipe)?;
         } else {
             fs::copy(&path, &target)
                 .map_err(|error| fail("quantization", &path, format!("copy: {error}")))?;
@@ -976,6 +981,71 @@ mod tests {
             !dst.join("diffusion_models").exists(),
             "exclude must drop published source dirs"
         );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn nested_component_shards_survive_the_remaining_copy() {
+        // `dit/blocks` is nested: copying the rest of the tree must walk `dit/`
+        // for its dense siblings instead of copying it wholesale over the
+        // quantized shards.
+        let root = scratch("nested-component");
+        let src = root.join("dense");
+        let dst = root.join("q4");
+        let stream = Stream::cpu().unwrap();
+        fs::create_dir_all(src.join("dit/blocks")).unwrap();
+        fs::create_dir_all(src.join("dit/modulation")).unwrap();
+        let big = dense_matrix(256, 256, &stream);
+        let norm = Array::from_f32_slice(&[1.0f32; 256], &[256]).unwrap();
+        danmo_mlx::save_safetensors(
+            &src.join("dit/blocks/00.safetensors"),
+            &[
+                ("blocks.0.attn.weight", &big),
+                ("blocks.0.norm.weight", &norm),
+            ],
+            &[],
+        )
+        .unwrap();
+        danmo_mlx::save_safetensors(
+            &src.join("dit/core.safetensors"),
+            &[("proj_in.weight", &big)],
+            &[],
+        )
+        .unwrap();
+        danmo_mlx::save_safetensors(
+            &src.join("dit/modulation/00.safetensors"),
+            &[("mod.0.weight", &big)],
+            &[],
+        )
+        .unwrap();
+        fs::write(src.join("dit/config.json"), b"{}").unwrap();
+
+        let recipe = QuantRecipe {
+            id: "nested-q4-mixed-v1".into(),
+            version: 1,
+            family: "minimax_h3_image".into(),
+            components: vec!["dit/blocks".into()],
+            exclude: Vec::new(),
+            keep_dense: vec!["*norm*".into()],
+            min_elements: 1024,
+            quantize: QuantizeLevel {
+                bits: 4,
+                group_size: 64,
+            },
+        };
+        quantize_bundle(&src, &dst, &recipe, &|| false, &|_message: &str| {}).unwrap();
+
+        let blocks =
+            danmo_mlx::SafeTensors::load(&dst.join("dit/blocks/00.safetensors"), &stream).unwrap();
+        let names = blocks.names().unwrap();
+        assert!(
+            names.iter().any(|name| name == "blocks.0.attn.scales"),
+            "copying dit/ wholesale overwrote the quantized shard: {names:?}"
+        );
+        // Dense siblings under the component's ancestors still land.
+        assert!(dst.join("dit/core.safetensors").is_file());
+        assert!(dst.join("dit/modulation/00.safetensors").is_file());
+        assert!(dst.join("dit/config.json").is_file());
         let _ = fs::remove_dir_all(&root);
     }
 
