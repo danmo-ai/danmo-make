@@ -57,6 +57,12 @@ case "$LINK_EXE" in
 esac
 echo "==> MSVC linker: $LINK_EXE"
 
+# Match the architectures the release workflow ships (86: RTX 30-series / A10,
+# 89: RTX 40-series / L4, 120: RTX 50-series). The crate default is the Linux
+# list, which would leave RTX 50-series cards without a kernel image.
+export MLX_CUDA_ARCHITECTURES="${MLX_CUDA_ARCHITECTURES:-86;89;120}"
+echo "==> MLX CUDA architectures: $MLX_CUDA_ARCHITECTURES"
+
 dq_ensure_out_layout
 cd "$DQ_ROOT"
 export RELEASE_VERSION="${RELEASE_VERSION:-$(git describe --tags --always --dirty 2>/dev/null || echo dev)}"

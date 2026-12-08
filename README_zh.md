@@ -6,11 +6,11 @@
 
 由原生 **Rust + MLX** 引擎驱动的开源桌面与 Web 创作套件。在一个本地工作区里生成与编辑图像、创作含声音的视频、生成音乐、训练 LoRA，并管理所有创作结果。
 
-[最新发布](https://github.com/danmo-ai/danmo-make/releases/latest) · [快速开始](#快速开始) · [功能特性](#一个工作室覆盖完整创作流程) · [CLI 与 API](#cli-rest-api-与-coding-agents) · [架构](#架构) · [English](README.md)
+[最新发布](https://github.com/danmo-ai/danmo-make/releases/latest) · [快速开始](#快速开始) · [运行环境依赖](#运行环境依赖) · [功能特性](#一个工作室覆盖完整创作流程) · [CLI 与 API](#cli-rest-api-与-coding-agents) · [架构](#架构) · [English](README.md)
 
 [![发布版本](https://img.shields.io/github/v/release/danmo-ai/danmo-make?label=release)](https://github.com/danmo-ai/danmo-make/releases/latest)
 [![引擎测试](https://github.com/danmo-ai/danmo-make/actions/workflows/engine-governance.yml/badge.svg)](https://github.com/danmo-ai/danmo-make/actions/workflows/engine-governance.yml)
-![支持平台](https://img.shields.io/badge/macOS_Metal_%7C_Linux_CUDA-native-blue)
+![支持平台](https://img.shields.io/badge/macOS_Metal_%7C_Linux_%7C_Windows_CUDA-native-blue)
 
 <img src="docs/media/readme/danmo-make-studio-carousel.gif" alt="Danmo Make 图像创作、画廊、无限画布、视频、模型库与音频工作室" width="100%">
 
@@ -21,7 +21,7 @@
 Danmo Make 面向希望直接获得**完整本地创作工作室**的用户，而不是再维护一组脚本，或先拼好节点图才能开始创作。
 
 - **图像、视频、音频共处一个工作区。** 从提示词到改图、动画和配乐，不必在多个工具之间来回搬运文件。
-- **原生 AI 运行时，无 Python 服务栈。** Rust 统一管理 API、任务队列、模型生命周期与 MLX 执行，支持 Apple Silicon Metal 和 Linux NVIDIA CUDA。
+- **原生 AI 运行时，无 Python 服务栈。** Rust 统一管理 API、任务队列、模型生命周期与 MLX 执行，支持 Apple Silicon Metal，以及 Linux / Windows 上的 NVIDIA CUDA。
 - **真正的资产工作流，不只是一个输出目录。** 内置画廊、无限画布、生成谱系、参考图复用、任务日志和持久化工作区。
 - **UI、REST API、CLI 共用同一引擎。** 既可交互创作，也可自动执行生产任务，或让 Coding Agent 运行相同的强类型请求，无需维护第二套集成。
 - **可预期的模型管理。** 注册表卡片驱动安装并声明可用 action；dense safetensors 保持 checkpoint dtype，`q4-mixed` 在本机按配方生成。缺失能力显式失败，不做静默降级。
@@ -40,7 +40,9 @@ Danmo Make 面向希望直接获得**完整本地创作工作室**的用户，�
 
 ### Linux — NVIDIA CUDA
 
-当发布页附带 `danmo-make-linux-mlx-cuda-x86_64-*.tar.gz` 服务端包时，下载并运行：
+Linux 包（服务端 `.tar.gz`、桌面 AppImage / `.deb`）的 MLX 走 CUDA，宿主机需要先装好 [NVIDIA 驱动、CUDA 12.x 与 cuDNN 9](#linux--安装-nvidia-cuda)。这些库不打包：AppImage 只包含应用、WebKit 和 MLX 运行时（`libmlx.so` / `libmlxc.so`），不含约 2.4 GB 的 CUDA SDK。
+
+从 [GitHub Releases](https://github.com/danmo-ai/danmo-make/releases/latest) 下载 `danmo-make-linux-mlx-cuda-x86_64-*.tar.gz`，然后运行：
 
 ```bash
 tar -xzf danmo-make-linux-mlx-cuda-x86_64-*.tar.gz
@@ -48,11 +50,31 @@ cd danmo-make-linux-mlx-cuda-x86_64-*
 ./run.sh
 ```
 
-打开 **http://127.0.0.1:7800**。包内包含原生 `danqing-api` 服务和已构建的 Web 界面。Linux 桌面 AppImage / `.deb` 也可在本地构建；Windows 桌面包尚未接线。
+打开 **http://127.0.0.1:7800**。包内包含原生 `danqing-api` 服务和已构建的 Web 界面。各平台安装包也可在本地构建，见[构建与测试](#构建测试与贡献)。
+
+### Windows — NVIDIA CUDA
+
+Windows 没有 Metal，桌面版的 MLX 走 CUDA。请先按下面的步骤装好依赖（同样不打包，策略与 Linux 一致），再运行安装程序：
+
+1. 安装 [NVIDIA 驱动、CUDA 12.x、cuDNN 9 与 VC++ 运行库](#windows--安装-nvidia-cuda)。
+2. 从 [GitHub Releases](https://github.com/danmo-ai/danmo-make/releases/latest) 下载 `Danmo.Make_<version>_x64-setup.exe` 并运行。
+3. 启动 **Danmo Make**，进入「模型」安装模型，然后开始创作。
+
+安装包内只有应用、WebView2 和 MLX 运行时（`mlxc.dll` / `mlx.dll` / `libopenblas.dll`）。`danqing-api` 通过 `CUDA_PATH` / `CUDNN_PATH` 或默认的 `C:\Program Files\NVIDIA\...` 定位 CUDA，缺失时会指出具体文件名并退出，**不会**降级到 CPU。
 
 ### 从源码运行
 
-要求：stable Rust、Node.js/npm、CMake、Git 子模块，以及 Apple Silicon macOS 或带 CUDA 编译工具链的 Linux。运行大模型建议 **32 GB+ 内存**。
+| 工具 | 作用 | 说明 |
+|---|---|---|
+| **Rust**（stable） | 引擎、服务端、CLI | Windows 需 `x86_64-pc-windows-msvc`（即默认宿主目标） |
+| **Node.js 20+ / npm** | Vue 界面与 Tauri CLI | |
+| **CMake 3.25+** | 配置 MLX / mlx-c | |
+| **Ninja** | MLX 构建生成器 | Windows 上由 VS 的「C++ CMake 工具」提供 |
+| **MSVC C++ 生成工具** | 编译 MLX 并为 Rust 链接 | Windows 上选「使用 C++ 的桌面开发」 |
+| **Git 子模块** | `native/third_party/` 下的 `mlx`、`mlx-c`、`ggml` | `git clone --recurse-submodules`，或 `git submodule update --init --recursive` |
+| **CUDA 12.x + cuDNN 9** | MLX CUDA 后端 | 仅 Linux / Windows，见[运行环境依赖](#运行环境依赖) |
+
+运行大模型建议 **32 GB+ 内存**。macOS 构建需要 Apple Silicon，没有 Intel Mac 也没有纯 CPU 版本。
 
 ```bash
 git clone --recurse-submodules https://github.com/danmo-ai/danmo-make.git
@@ -65,7 +87,14 @@ make dev
 - 健康检查：**http://127.0.0.1:7800/api/system/health**
 - 交互式 API 文档：**http://127.0.0.1:7800/docs**
 
-`make dev` 在 macOS 选择 `metal,mlx-metal`，在 Linux 选择 `mlx-cuda`。使用 `make stop` 停止两个开发进程。
+`make dev` 在 macOS 选择 `metal,mlx-metal`，在 Linux / Windows 选择 `mlx-cuda`。使用 `make stop` 停止两个开发进程。
+
+如需支持安装包架构列表之外的显卡，编译前指定 SASS 目标（见 [NVIDIA 要求](#nvidia-要求linux-与-windows)）：
+
+```bash
+export MLX_CUDA_ARCHITECTURES="80;86;89;90"   # 例如加入 A100
+make pack-linux-desktop
+```
 
 ### 从终端生成
 
@@ -78,7 +107,65 @@ cargo run --manifest-path native/Cargo.toml -p danmo-cli \
   --size 512x512 --steps 4 --seed 1 --output out/apple.png
 ```
 
-Linux 下将 `mlx-metal` 替换为 `mlx-cuda`。每个 CLI 都支持 `--help`。
+Linux / Windows 下将 `mlx-metal` 替换为 `mlx-cuda`。每个 CLI 都支持 `--help`。
+
+## 运行环境依赖
+
+运行时不需要 Python，但 GPU 栈也不随包分发：安装包只带应用、MLX 运行时和 Web 界面，CUDA 工具包与 cuDNN 来自宿主机。Linux 与 Windows 采用同一策略，安装包因此保持在约 65 MB 而不是 2.5 GB，同时始终复用机器上已装好的驱动。
+
+| 平台 | 后端 | 包内自带 | 需要自行安装 |
+|---|---|---|---|
+| macOS / Apple Silicon（arm64） | Metal | `libmlx.dylib`、`libmlxc.dylib` | 无 |
+| Linux x86_64 | CUDA | `libmlx.so`、`libmlxc.so`、Web 界面 | NVIDIA 驱动、CUDA 12.x、cuDNN 9 |
+| Windows x86_64 | CUDA | `mlxc.dll`、`mlx.dll`、`libopenblas.dll`、WebView2、Web 界面 | NVIDIA 驱动、CUDA 12.x、cuDNN 9、VC++ 2015–2022 运行库 |
+
+在 MLX 解析任何 CUDA 符号之前，`danqing-api` 会先定位 CUDA 与 cuDNN 目录；缺失时明确指出缺哪个文件并给出安装说明。这里没有 CPU 兜底，也没有「先试试看」的路径。
+
+### NVIDIA 要求（Linux 与 Windows）
+
+- NVIDIA 显卡，以及版本足够新、支持 **CUDA 12.9** 的驱动。
+- **CUDA Toolkit 12.x**：MLX 的 CUDA 后端以 delay-load 方式加载 `cublasLt64_12`、`cufft64_12`、`cusolver64_12`、`nvrtc64_120_0` 和 cuDNN 前端库。
+- **cuDNN 9**（CUDA 12 版本）。
+- 内核 SASS 在编译期按固定架构列表生成，**不含 PTX**，因此显卡必须落在列表中：
+
+| 安装包 | 编译架构 | 覆盖显卡 |
+|---|---|---|
+| Linux / Linux 服务端 | `sm_75`、`80`、`86`、`89`、`90` | T4、A100、A10/A40、L4/L40、H100 |
+| Windows | `sm_86`、`89`、`120` | RTX 30 系、A10/A40、RTX 40 系、L4/L40、RTX 50 系 |
+
+列表之外的显卡会直接报 CUDA *no kernel image*，而不是降速运行。需要支持新架构时用 `MLX_CUDA_ARCHITECTURES` 重新编译，例如给 Windows 加上 A100（`80`）或 H100（`90`）。
+
+### Linux — 安装 NVIDIA CUDA
+
+```bash
+# 1. 驱动
+sudo ubuntu-drivers autoinstall            # 或安装 NVIDIA 官方驱动包
+
+# 2. CUDA 工具包 12.x（NVIDIA 源或 .run 安装器），然后：
+export LD_LIBRARY_PATH=/usr/local/cuda/lib64:${LD_LIBRARY_PATH:-}
+
+# 3. cuDNN 9（NVIDIA 源的 .deb）
+sudo dpkg -i cudnn-local-repo-*.deb && sudo apt update && sudo apt install libcudnn9-cuda-12
+```
+
+`danqing-api` 与桌面壳会用 `ldd` 预检 sidecar，并报出具体缺失的库名。AppImage 不打包 CUDA 或 cuDNN。
+
+### Windows — 安装 NVIDIA CUDA
+
+1. **驱动** — [nvidia.com/download](https://www.nvidia.com/Download/index.aspx)。
+2. **CUDA Toolkit 12.9** — [developer.nvidia.com/cuda-downloads](https://developer.nvidia.com/cuda-downloads)。默认安装路径 `C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.9` 会被自动发现。
+3. **cuDNN 9（CUDA 12）** — [developer.nvidia.com/cudnn](https://developer.nvidia.com/cudnn)。用安装器安装，或解压压缩包后把 `CUDNN_PATH` 指向其根目录（需含 `include\cudnn.h` 与 `lib\x64\cudnn.lib`）。
+4. **Visual C++ 2015–2022 可再发行组件（x64）** — [aka.ms/vs/17/release/vc_redist.x64.exe](https://aka.ms/vs/17/release/vc_redist.x64.exe)。原生二进制动态链接 MSVC 运行时。
+5. **WebView2** — Windows 11 和较新的 Windows 10 已内置；否则 NSIS 安装程序会自动引导安装，需要联网一次。
+
+如果工具包或 cuDNN 装在别处，启动前设置根目录：
+
+```powershell
+setx CUDA_PATH  "D:\CUDA\v12.9"
+setx CUDNN_PATH "D:\cuDNN\9.23"
+```
+
+设置后需重新打开应用，让桌面壳读到新的环境变量。缺少导入 DLL 时 sidecar 会以 `0xC0000135` 退出，桌面壳会把退出码转成同样的安装提示。
 
 ## 一个工作室覆盖完整创作流程
 
@@ -255,11 +342,14 @@ make frontend-typecheck
 make frontend-build
 make frontend-canvas-unit
 
-make pack-macos-desktop  # macOS .app / .dmg
-make pack-linux-desktop  # 本地 AppImage / .deb
+make pack-macos-desktop  # macOS arm64 .app / .dmg
+make pack-linux-desktop  # Linux x86_64 AppImage / .deb
+make pack-windows-desktop # Windows x86_64 NSIS 安装包（需在 vcvars 环境运行）
 make pack-linux-server   # 无头服务端 + Web UI tar.gz
 make pack-mlx-sidecar    # 发布用 danqing-api 二进制
 ```
+
+打包必须在目标系统上运行。`make pack-windows-desktop` 要求 `nvcc`、`cmake`、`ninja` 以及 MSVC 的 `cl` / `link.exe` 都在 `PATH` 上——即 Developer Command Prompt / `vcvars64.bat` 环境，普通终端不行。CI（`release.yml`，`v*` 标签触发）会用 CUDA 12.9 与 cuDNN 9 构建全部四个产物。
 
 仓库规范、后端 feature、验证命令和 CLI 规则请先阅读 [AGENTS.md](AGENTS.md)。欢迎 Issue 和 Pull Request；未支持能力必须保持显式报错，更新模型验收状态时请附带证据。
 

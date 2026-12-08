@@ -43,6 +43,14 @@ fn main() {
     let metal = feature("metal");
     let cuda = feature("cuda");
     println!("cargo:rerun-if-env-changed=DANQING_MLX_PREBUILT");
+    // The SASS list changes the compiled kernels, so a cached build must be
+    // rebuilt when it changes; otherwise a stale binary silently keeps the old
+    // architectures and the new GPU fails with "no kernel image".
+    println!("cargo:rerun-if-env-changed=MLX_CUDA_ARCHITECTURES");
+    println!("cargo:rerun-if-env-changed=CMAKE_CUDA_ARCHITECTURES");
+    for key in ["CUDNN_PATH", "CUDNN_INCLUDE_PATH", "CUDNN_LIBRARY_PATH"] {
+        println!("cargo:rerun-if-env-changed={key}");
+    }
     let prebuilt = env::var_os("DANQING_MLX_PREBUILT").map(PathBuf::from);
     if metal && cuda {
         panic!("danmo-mlx-sys builds one GPU backend per artifact; disable metal or cuda");

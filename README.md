@@ -6,11 +6,11 @@
 
 Open-source desktop and web creative suite powered by a native **Rust + MLX** engine. Generate and edit images, create videos with sound, compose music, train LoRAs, and manage every result in one local workspace.
 
-[Latest release](https://github.com/danmo-ai/danmo-make/releases/latest) · [Quick start](#quick-start) · [Features](#one-studio-for-the-whole-creative-flow) · [CLI & API](#cli-rest-api-and-coding-agents) · [Architecture](#architecture) · [中文](README_zh.md)
+[Latest release](https://github.com/danmo-ai/danmo-make/releases/latest) · [Quick start](#quick-start) · [Dependencies](#runtime-dependencies) · [Features](#one-studio-for-the-whole-creative-flow) · [CLI & API](#cli-rest-api-and-coding-agents) · [Architecture](#architecture) · [中文](README_zh.md)
 
 [![Release](https://img.shields.io/github/v/release/danmo-ai/danmo-make?label=release)](https://github.com/danmo-ai/danmo-make/releases/latest)
 [![Engine tests](https://github.com/danmo-ai/danmo-make/actions/workflows/engine-governance.yml/badge.svg)](https://github.com/danmo-ai/danmo-make/actions/workflows/engine-governance.yml)
-![Platforms](https://img.shields.io/badge/macOS_Metal_%7C_Linux_CUDA-native-blue)
+![Platforms](https://img.shields.io/badge/macOS_Metal_%7C_Linux_%7C_Windows_CUDA-native-blue)
 
 <img src="docs/media/readme/danmo-make-studio-carousel.gif" alt="Danmo Make image composer, gallery, infinite canvas, video, model registry, and audio studio" width="100%">
 
@@ -21,7 +21,7 @@ Open-source desktop and web creative suite powered by a native **Rust + MLX** en
 Danmo Make is for creators who want a **finished local studio**, not another collection of scripts or a graph they have to assemble before creating.
 
 - **Image, video, and audio in one workspace.** Move from a prompt to an edit, an animation, or a soundtrack without switching tools.
-- **Native AI runtime, no Python serving stack.** Rust owns the API, task queue, model lifecycle, and MLX execution on Apple Silicon Metal or Linux NVIDIA CUDA.
+- **Native AI runtime, no Python serving stack.** Rust owns the API, task queue, model lifecycle, and MLX execution on Apple Silicon Metal, or on NVIDIA CUDA under Linux and Windows.
 - **A real asset workflow, not an output folder.** Gallery, infinite canvas, generation lineage, reusable references, task logs, and persistent workspaces are built in.
 - **UI, REST API, and CLI share one engine.** Create interactively, automate a production job, or let a Coding Agent run the same typed requests without maintaining a second integration.
 - **Predictable model management.** Registry cards drive installation and expose supported actions. Dense safetensors keep checkpoint dtype; `q4-mixed` bundles are reproducible local derivatives. Missing capabilities fail loudly instead of silently falling back.
@@ -40,9 +40,9 @@ Release builds use Developer ID signing; notarization runs when Apple credential
 
 ### Linux — NVIDIA CUDA
 
-Linux packages (server `.tar.gz`, desktop AppImage / `.deb`) are built with MLX CUDA and require an NVIDIA driver plus the **CUDA 12.x toolkit and cuDNN 9** installed on the host. They are not bundled: the AppImage ships the app, WebKit and the MLX runtime (`libmlx.so` / `libmlxc.so`), not the ~2.4 GB CUDA SDK. Put the toolkit libraries on the dynamic linker path (for example `/usr/local/cuda/lib64` on `LD_LIBRARY_PATH`); if a library is missing, `danqing-api` and the desktop app name the missing file at startup.
+Linux packages (server `.tar.gz`, desktop AppImage / `.deb`) run MLX on CUDA and need the [NVIDIA driver, CUDA 12.x and cuDNN 9](#linux--nvidia-cuda-install) on the host. They are not bundled: the AppImage carries the app, WebKit and the MLX runtime (`libmlx.so` / `libmlxc.so`), not the ~2.4 GB CUDA SDK.
 
-Download a `danmo-make-linux-mlx-cuda-x86_64-*.tar.gz` server package when it is attached to the release, then run:
+Download a `danmo-make-linux-mlx-cuda-x86_64-*.tar.gz` server package from [GitHub Releases](https://github.com/danmo-ai/danmo-make/releases/latest), then run:
 
 ```bash
 tar -xzf danmo-make-linux-mlx-cuda-x86_64-*.tar.gz
@@ -50,23 +50,31 @@ cd danmo-make-linux-mlx-cuda-x86_64-*
 ./run.sh
 ```
 
-Open **http://127.0.0.1:7800**. The package contains the native `danqing-api` server and built web UI. Linux desktop AppImage/`.deb` and Windows desktop NSIS `.exe` packages can also be built locally.
+Open **http://127.0.0.1:7800**. The package contains the native `danqing-api` server and built web UI. Desktop packages can also be built locally; see [build targets](#build-test-and-contribute).
 
 ### Windows — NVIDIA CUDA
 
-Windows has no Metal, so the desktop package is built with MLX CUDA and requires an NVIDIA GPU with the driver, the **CUDA 12.x toolkit and cuDNN 9** installed on the host. They are not bundled (same policy as Linux): the installer ships the app, WebView2, and the MLX runtime (`mlxc.dll` / `mlx.dll` / `libopenblas.dll`). `danqing-api` finds the toolkit through `CUDA_PATH` / `CUDNN_PATH` or the default `C:\Program Files\NVIDIA\...` locations and exits with install instructions when something is missing.
+Windows has no Metal, so the desktop package runs MLX on CUDA. Install the prerequisites below first (they are **not** bundled, same policy as Linux), then run the installer:
 
-Windows builds must run on Windows with the CUDA toolkit on `PATH` (a Developer Command Prompt / `vcvars64.bat` shell):
+1. Install the [NVIDIA driver, CUDA 12.x toolkit, cuDNN 9 and the VC++ runtime](#windows--nvidia-cuda-install).
+2. Download `Danmo.Make_<version>_x64-setup.exe` from [GitHub Releases](https://github.com/danmo-ai/danmo-make/releases/latest) and run it.
+3. Launch **Danmo Make**, open **Models**, install a model, and start creating.
 
-```bash
-make pack-windows-desktop   # out/desktop/bundle/nsis/*-setup.exe
-```
-
-CI (`release.yml` on `v*` tags) publishes the NSIS installer from `windows-2022` with CUDA 12.9 and cuDNN 9.
+The installer ships the app, WebView2 and the MLX runtime (`mlxc.dll` / `mlx.dll` / `libopenblas.dll`). `danqing-api` locates CUDA through `CUDA_PATH` / `CUDNN_PATH` or the default `C:\Program Files\NVIDIA\...` locations and exits with the missing file named when something is absent — it never falls back to CPU.
 
 ### Run from source
 
-Requirements: stable Rust, Node.js/npm, CMake, Git submodules, and Apple Silicon macOS or Linux with the CUDA toolkit for compilation. **32 GB+ RAM is recommended for large models.**
+| Tool | Why | Notes |
+|---|---|---|
+| **Rust** (stable) | engine, server, CLI | On Windows add `x86_64-pc-windows-msvc` (the default host target) |
+| **Node.js 20+ / npm** | Vue studio and the Tauri CLI | |
+| **CMake 3.25+** | configures MLX / mlx-c | |
+| **Ninja** | MLX build generator | Visual Studio "C++ CMake tools" on Windows |
+| **MSVC C++ build tools** | compiling MLX and linking Rust | "Desktop development with C++" on Windows |
+| **Git submodules** | `mlx`, `mlx-c`, `ggml` under `native/third_party/` | `git clone --recurse-submodules`, or `git submodule update --init --recursive` |
+| **CUDA 12.x + cuDNN 9** | MLX CUDA backend | Linux / Windows only; see [runtime dependencies](#runtime-dependencies) |
+
+**32 GB+ RAM is recommended for large models.** macOS builds need Apple Silicon; there is no Intel Mac or CPU-only package.
 
 ```bash
 git clone --recurse-submodules https://github.com/danmo-ai/danmo-make.git
@@ -79,7 +87,14 @@ make dev
 - Health check: **http://127.0.0.1:7800/api/system/health**
 - Interactive API docs: **http://127.0.0.1:7800/docs**
 
-`make dev` selects `metal,mlx-metal` on macOS and `mlx-cuda` on Linux. Use `make stop` to stop both development processes.
+`make dev` selects `metal,mlx-metal` on macOS and `mlx-cuda` on Linux and Windows. Use `make stop` to stop both development processes.
+
+To build for GPUs outside the shipped architecture list, set the SASS targets before compiling (see [NVIDIA requirements](#nvidia-requirements-linux--windows)):
+
+```bash
+export MLX_CUDA_ARCHITECTURES="80;86;89;90"   # e.g. add A100
+make pack-linux-desktop
+```
 
 ### Generate from the terminal
 
@@ -92,7 +107,65 @@ cargo run --manifest-path native/Cargo.toml -p danmo-cli \
   --size 512x512 --steps 4 --seed 1 --output out/apple.png
 ```
 
-On Linux, replace `mlx-metal` with `mlx-cuda`. Every CLI supports `--help`.
+On Linux and Windows, replace `mlx-metal` with `mlx-cuda`. Every CLI supports `--help`.
+
+## Runtime dependencies
+
+Danmo Make does not install a Python stack at run time, but it does not ship the GPU stack either: the packages carry the app, the MLX runtime and the web UI, while the CUDA toolkit and cuDNN come from the host. That policy is identical on Linux and Windows so the installer stays ~65 MB instead of ~2.5 GB, and the app always uses the driver already installed on the machine.
+
+| Platform | Backend | Shipped in the package | You install |
+|---|---|---|---|
+| macOS on Apple Silicon (arm64) | Metal | `libmlx.dylib`, `libmlxc.dylib` | Nothing |
+| Linux x86_64 | CUDA | `libmlx.so`, `libmlxc.so`, web UI | NVIDIA driver, CUDA 12.x, cuDNN 9 |
+| Windows x86_64 | CUDA | `mlxc.dll`, `mlx.dll`, `libopenblas.dll`, WebView2, web UI | NVIDIA driver, CUDA 12.x, cuDNN 9, VC++ 2015–2022 runtime |
+
+`danqing-api` resolves the CUDA and cuDNN directories before MLX loads any symbol, and exits with install instructions naming the missing file when something is absent. There is no CPU fallback and no "try anyway" path.
+
+### NVIDIA requirements (Linux & Windows)
+
+- An NVIDIA GPU and a driver recent enough for **CUDA 12.9**.
+- **CUDA Toolkit 12.x** — the MLX CUDA backend delay-loads `cublasLt64_12`, `cufft64_12`, `cusolver64_12`, `nvrtc64_120_0`, and the cuDNN frontend libraries.
+- **cuDNN 9** for CUDA 12.
+- Kernel SASS is compiled ahead of time for a fixed architecture list with **no PTX**, so the GPU has to be one of them:
+
+| Package | Compiled for | Covers |
+|---|---|---|
+| Linux / Linux server | `sm_75`, `80`, `86`, `89`, `90` | T4, A100, A10/A40, L4/L40, H100 |
+| Windows | `sm_86`, `89`, `120` | RTX 30-series, A10/A40, RTX 40-series, L4/L40, RTX 50-series |
+
+A card outside the list fails with a CUDA *no kernel image* error rather than running slowly. Rebuild with `MLX_CUDA_ARCHITECTURES` to add an architecture — for example A100 (`80`) or H100 (`90`) on Windows.
+
+### Linux — NVIDIA CUDA install
+
+```bash
+# 1. Driver
+sudo ubuntu-drivers autoinstall            # or install NVIDIA's own driver package
+
+# 2. CUDA toolkit 12.x (NVIDIA repo or the .run installer), then:
+export LD_LIBRARY_PATH=/usr/local/cuda/lib64:${LD_LIBRARY_PATH:-}
+
+# 3. cuDNN 9 (NVIDIA repo .deb)
+sudo dpkg -i cudnn-local-repo-*.deb && sudo apt update && sudo apt install libcudnn9-cuda-12
+```
+
+`danqing-api` and the desktop shell preflight the sidecar with `ldd` and report the exact missing library. The AppImage does not bundle CUDA or cuDNN.
+
+### Windows — NVIDIA CUDA install
+
+1. **Driver** — [nvidia.com/download](https://www.nvidia.com/Download/index.aspx).
+2. **CUDA Toolkit 12.9** — [developer.nvidia.com/cuda-downloads](https://developer.nvidia.com/cuda-downloads). The default `C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.9` is found automatically.
+3. **cuDNN 9 for CUDA 12** — [developer.nvidia.com/cudnn](https://developer.nvidia.com/cudnn). Use the installer, or unzip the archive and point `CUDNN_PATH` at its root (`include\cudnn.h` + `lib\x64\cudnn.lib`).
+4. **Visual C++ 2015–2022 Redistributable (x64)** — [aka.ms/vs/17/release/vc_redist.x64.exe](https://aka.ms/vs/17/release/vc_redist.x64.exe). The native binaries link the MSVC CRT dynamically.
+5. **WebView2** — built into Windows 11 and current Windows 10; the NSIS installer bootstraps it otherwise, which needs internet once.
+
+If the toolkit or cuDNN is somewhere else, set the roots before launching:
+
+```powershell
+setx CUDA_PATH  "D:\CUDA\v12.9"
+setx CUDNN_PATH "D:\cuDNN\9.23"
+```
+
+Reopen the app afterwards so the shell picks up the new environment. A missing import DLL makes the sidecar exit with `0xC0000135`, and the desktop shell turns that into the same install hint.
 
 ## One studio for the whole creative flow
 
@@ -269,11 +342,14 @@ make frontend-typecheck
 make frontend-build
 make frontend-canvas-unit
 
-make pack-macos-desktop  # macOS .app / .dmg
-make pack-linux-desktop  # Local AppImage / .deb
+make pack-macos-desktop  # macOS arm64 .app / .dmg
+make pack-linux-desktop  # Linux x86_64 AppImage / .deb
+make pack-windows-desktop # Windows x86_64 NSIS installer (run in a vcvars shell)
 make pack-linux-server   # Headless server + web UI tar.gz
 make pack-mlx-sidecar    # Release danqing-api binary
 ```
+
+Packaging runs on the target OS. `make pack-windows-desktop` needs `nvcc`, `cmake`, `ninja` and the MSVC `cl`/`link.exe` on `PATH` — a Developer Command Prompt / `vcvars64.bat` shell, not a plain terminal. CI (`release.yml` on `v*` tags) builds all four artifacts with CUDA 12.9 and cuDNN 9.
 
 Start with [AGENTS.md](AGENTS.md) for repository conventions, backend features, verification commands, and CLI rules. Issues and pull requests are welcome; please keep unsupported-capability errors explicit and include evidence when changing model acceptance status.
 
