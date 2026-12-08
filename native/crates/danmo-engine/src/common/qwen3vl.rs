@@ -72,7 +72,12 @@ impl Qwen3VlTextConfig {
     }
 
     pub fn validate(self) -> Result<Self> {
-        if self.hidden != self.heads * self.head
+        // `hidden` is the residual width; the attention width is
+        // `heads * head`, which is wider on Qwen3 (5120 residual vs 8192 on a
+        // 64-head/128-dim tower) and on MiniMax H3 Image. The q/k/v/o shapes are
+        // checked by their reshapes and linears at run time, so they are not
+        // re-derived here.
+        if self.hidden < 1
             || self.heads % self.kv_heads != 0
             || self.intermediate < 1
             || self.head < 2
@@ -341,23 +346,28 @@ fn attention_standard(
     )?;
     let mut q = hf_rms_norm(&q, &q_norm, stream)?;
     let mut k = hf_rms_norm(&k, &k_norm, stream)?;
+    // The RoPE tables are `[1, 1, sequence, head]`, so the heads axis is moved
+    // ahead of the sequence before rotating. Applying them to `[B, S, heads,
+    // head]` would try to broadcast `sequence` against `heads`.
+    q = q.transpose_axes(&[0, 2, 1, 3], stream)?;
+    k = k.transpose_axes(&[0, 2, 1, 3], stream)?;
+    let mut v = v.transpose_axes(&[0, 2, 1, 3], stream)?;
     q = apply_rope(&q, cos, sin, stream)?;
     k = apply_rope(&k, cos, sin, stream)?;
     let groups = config.heads / config.kv_heads;
     if groups > 1 {
-        k = k.repeat_axis(groups, 2, stream)?;
-        v = v.repeat_axis(groups, 2, stream)?;
+        k = k.repeat_axis(groups, 1, stream)?;
+        v = v.repeat_axis(groups, 1, stream)?;
     }
-    q = q.transpose_axes(&[0, 2, 1, 3], stream)?;
-    k = k.transpose_axes(&[0, 2, 1, 3], stream)?;
-    v = v.transpose_axes(&[0, 2, 1, 3], stream)?;
+    // MLX requires the additive mask to promote to the attention dtype.
+    let mask = mask.astype(q.dtype(), stream)?;
     let output = Array::scaled_dot_product_attention(
         &q,
         &k,
         &v,
         1.0 / (config.head as f32).sqrt(),
         "",
-        Some(mask),
+        Some(&mask),
         stream,
     )?
     .transpose_axes(&[0, 2, 1, 3], stream)?
@@ -508,6 +518,9 @@ mod tests {
         let config = Qwen3VlTextConfig::from_json(&value).unwrap();
         assert_eq!(config.layers, 36);
         assert_eq!(config.mrope, [24, 20, 20]);
+        // The published tower has a 2560 residual width with 32 x 128 attention;
+        // validation must not require the two to match.
+        config.validate().unwrap();
     }
 
     #[test]

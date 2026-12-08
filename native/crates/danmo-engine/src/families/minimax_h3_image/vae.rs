@@ -93,10 +93,9 @@ fn stitch(
                 let previous = tiles[i - 1][j].as_ref().expect("previous tile");
                 tile = blend(previous, &tile, h_overlaps[i - 1], h_axis, stream)?;
             }
-            if j > 0 {
-                let previous = out_row[j - 1].clone();
-                tile = blend(&previous, &tile, w_overlaps[j - 1], w_axis, stream)?;
-            }
+            // Trim the row overlap before joining the columns: every tile in a
+            // row must share one height, otherwise the width blend mixes a
+            // trimmed `out_row[j - 1]` with an untrimmed neighbour.
             if i + 1 < tiles.len() {
                 tile = slice_axis(
                     &tile,
@@ -105,6 +104,10 @@ fn stitch(
                     tile.shape()[h_axis] - h_overlaps[i],
                     stream,
                 )?;
+            }
+            if j > 0 {
+                let previous = out_row[j - 1].clone();
+                tile = blend(&previous, &tile, w_overlaps[j - 1], w_axis, stream)?;
             }
             if j + 1 < tiles[i].len() {
                 tile = slice_axis(
@@ -216,6 +219,8 @@ impl Vae {
         let mut tiles = vec![vec![None::<Array>; xs.len()]; ys.len()];
         for ((tile_h, tile_w), group) in by_shape {
             for chunk in group.chunks(32) {
+                // Drop the batch axis: the batch of this pass is the tile
+                // stack below, so each crop must be `[tile_h, tile_w, 24]`.
                 let inputs = chunk
                     .iter()
                     .map(|crop| {
@@ -224,7 +229,8 @@ impl Vae {
                             &[1, crop.y + tile_h, crop.x + tile_w, 24],
                             &[1, 1, 1, 1],
                             stream,
-                        )
+                        )?
+                        .squeeze_axis(0, stream)
                     })
                     .collect::<Result<Vec<_>>>()?;
                 let input = Array::stack(&inputs, 0, stream)?;

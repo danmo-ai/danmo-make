@@ -130,7 +130,19 @@ impl Dit {
     }
 
     pub fn embed_text(&self, prompt: &Array, stream: &Stream) -> Result<Array> {
-        let mut hidden = self.linear(&self.core, "", "context_embedder", prompt, stream)?;
+        // The conditioner encodes a `[1, sequence, hidden]` batch; the DiT
+        // block stack and the row runs work on `[rows, hidden]`.
+        let prompt = match prompt.shape().as_slice() {
+            [1, _, _] => prompt.squeeze_axis(0, stream)?,
+            [_, _] => prompt.clone(),
+            other => {
+                return Err(Error::new(
+                    "MiniMax H3 Image DiT",
+                    format!("text embedding shape {other:?} is not [sequence, hidden]"),
+                ))
+            }
+        };
+        let mut hidden = self.linear(&self.core, "", "context_embedder", &prompt, stream)?;
         for layer in 0..2 {
             let prefix = format!("token_refiner.refiner_blocks.{layer}");
             hidden = refiner_block(&self.refiner, &prefix, &hidden, stream)?;
@@ -230,12 +242,17 @@ impl Dit {
             .find(|run| run.end == target_end)
             .map(|run| run.timestep)
             .ok_or_else(|| Error::new("MiniMax H3 Image DiT", "target run is missing"))?;
-        let table = self.norm_out_table.slice(
-            &[target_timestep as i32, 0, 0],
-            &[target_timestep as i32 + 1, 2, HIDDEN],
-            &[1, 1, 1],
-            stream,
-        )?;
+        // `norm_out.table` is `[timesteps, 2, hidden]`; slice the timestep axis
+        // first, then index the `[shift, scale]` rows of the `[2, hidden]` table.
+        let table = self
+            .norm_out_table
+            .slice(
+                &[target_timestep as i32, 0, 0],
+                &[target_timestep as i32 + 1, 2, HIDDEN],
+                &[1, 1, 1],
+                stream,
+            )?
+            .squeeze_axis(0, stream)?;
         let shift = table.slice(&[0, 0], &[1, HIDDEN], &[1, 1], stream)?;
         let scale = table.slice(&[1, 0], &[2, HIDDEN], &[1, 1], stream)?;
         target = Array::add(

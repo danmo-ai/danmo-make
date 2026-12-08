@@ -844,6 +844,9 @@ pub fn default_recipe_for(base: &Path) -> Result<String, String> {
     if has("FL2VA") {
         return Ok("minimax-h3-q4-mixed-v1".into());
     }
+    if has("dit") && has("te") {
+        return Ok("minimax-h3-image-q4-mixed-v1".into());
+    }
     if has("dit") && !has("transformer") {
         return Ok("longcat-avatar-q4-mixed-v1".into());
     }
@@ -949,5 +952,23 @@ mod tests {
         assert_eq!(request["n"], 2);
         assert_eq!(request["guidance"], 1.5);
         assert_eq!(request["dcw_enabled"], true);
+    }
+
+    #[test]
+    fn dit_and_te_layout_picks_the_minimax_h3_image_recipe() {
+        let root = std::env::temp_dir().join(format!("danmo-recipe-layout-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("dit")).unwrap();
+        std::fs::create_dir_all(root.join("te")).unwrap();
+        assert_eq!(
+            default_recipe_for(&root).unwrap(),
+            "minimax-h3-image-q4-mixed-v1"
+        );
+        std::fs::remove_dir_all(root.join("te")).unwrap();
+        assert_eq!(
+            default_recipe_for(&root).unwrap(),
+            "longcat-avatar-q4-mixed-v1"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
