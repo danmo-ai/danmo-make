@@ -508,6 +508,7 @@ pub fn execute(
         let target_rows = rows[n_reference_rows * 96..].to_vec();
         let latents = unpatchify(&target_rows, CHANNELS, layout.latent_h, layout.latent_w)
             .map_err(|error| from_mlx(error))?;
+        log_latent_stats(exec, &latents, layout.latent_h, layout.latent_w)?;
         let latents = Array::from_f32_slice(
             &latents,
             &[
@@ -552,6 +553,45 @@ pub fn execute(
         });
     }
     Ok(images)
+}
+
+/// Log the decoded latent's per-channel scale. The VAE multiplies by
+/// `latents_std` before decoding, so a sampler that produces a much flatter
+/// latent than the encoder does shows up here as a washed-out image.
+fn log_latent_stats(
+    exec: &ExecutionContext,
+    latents: &[f32],
+    latent_h: usize,
+    latent_w: usize,
+) -> std::result::Result<(), EngineError> {
+    let plane = latent_h * latent_w;
+    if plane == 0 {
+        return Ok(());
+    }
+    let mut means = Vec::new();
+    let mut stds = Vec::new();
+    for channel in 0..CHANNELS {
+        let slice = &latents[channel * plane..(channel + 1) * plane];
+        let mean = slice.iter().sum::<f32>() / plane as f32;
+        let variance = slice
+            .iter()
+            .map(|value| (value - mean) * (value - mean))
+            .sum::<f32>()
+            / plane as f32;
+        means.push(mean);
+        stds.push(variance.sqrt());
+    }
+    let average = |values: &[f32]| values.iter().sum::<f32>() / values.len() as f32;
+    exec.log(
+        "info",
+        &format!(
+            "minimax_h3_image latent {latent_w}x{latent_h}: per-channel std mean={:.3} min={:.3} max={:.3}, |mean| average={:.3}",
+            average(&stds),
+            stds.iter().cloned().fold(f32::INFINITY, f32::min),
+            stds.iter().cloned().fold(f32::NEG_INFINITY, f32::max),
+            average(&means.iter().map(|value| value.abs()).collect::<Vec<_>>()),
+        ),
+    )
 }
 
 fn image_moments(vae: &Vae, reference: &ReferenceImage, stream: &Stream) -> Result<Array> {

@@ -53,12 +53,16 @@ fn slice_axis(input: &Array, axis: usize, start: i32, end: i32, stream: &Stream)
 
 fn blend(a: &Array, b: &Array, extent: i32, axis: usize, stream: &Stream) -> Result<Array> {
     let extent = extent.min(a.shape()[axis]).min(b.shape()[axis]);
+    // Linear crossfade across the overlap, normalized by the overlap width.
+    // An unnormalized ramp (`0..extent-1` instead of `x / extent`) sums to one
+    // but reaches `1 - extent` and `extent - 1` at the far edge, so a 64 px
+    // overlap overshoots by ~60x and paints hard, clipped tile borders.
     let positions = Array::arange(0.0, extent as f64, 1.0, Dtype::Float32, stream)?;
     let mut shape = vec![1; a.shape().len()];
     shape[axis] = extent;
     let positions = positions.reshape(&shape, stream)?;
-    let wa = Array::subtract(&Array::scalar_f32(1.0)?, &positions, stream)?;
-    let wb = positions;
+    let wb = Array::divide(&positions, &Array::scalar_f32(extent as f32)?, stream)?;
+    let wa = Array::subtract(&Array::scalar_f32(1.0)?, &wb, stream)?;
     let aa = slice_axis(a, axis, a.shape()[axis] - extent, a.shape()[axis], stream)?;
     let bb = slice_axis(b, axis, 0, extent, stream)?;
     let blended = Array::add(
@@ -81,6 +85,11 @@ fn stitch(
     w_axis: usize,
     stream: &Stream,
 ) -> Result<Array> {
+    // Mirrors the released `AutoencoderKLMiniMaxH3Image._stitch`: every tile is
+    // blended against the *unblended* neighbour tiles (so the overlap always
+    // reads the neighbour's own last rows/columns), first across rows, then
+    // across columns, and only then trimmed. Trimming or stitching first shifts
+    // the sampled overlap and smears the tile contents.
     let mut rows = Vec::new();
     for i in 0..tiles.len() {
         let mut out_row: Vec<Array> = Vec::new();
@@ -93,9 +102,10 @@ fn stitch(
                 let previous = tiles[i - 1][j].as_ref().expect("previous tile");
                 tile = blend(previous, &tile, h_overlaps[i - 1], h_axis, stream)?;
             }
-            // Trim the row overlap before joining the columns: every tile in a
-            // row must share one height, otherwise the width blend mixes a
-            // trimmed `out_row[j - 1]` with an untrimmed neighbour.
+            if j > 0 {
+                let previous = tiles[i][j - 1].as_ref().expect("previous tile");
+                tile = blend(previous, &tile, w_overlaps[j - 1], w_axis, stream)?;
+            }
             if i + 1 < tiles.len() {
                 tile = slice_axis(
                     &tile,
@@ -104,10 +114,6 @@ fn stitch(
                     tile.shape()[h_axis] - h_overlaps[i],
                     stream,
                 )?;
-            }
-            if j > 0 {
-                let previous = out_row[j - 1].clone();
-                tile = blend(&previous, &tile, w_overlaps[j - 1], w_axis, stream)?;
             }
             if j + 1 < tiles[i].len() {
                 tile = slice_axis(
@@ -179,7 +185,7 @@ impl Vae {
         Ok((self.mean.to_vec_f32(&io)?, self.std.to_vec_f32(&io)?))
     }
 
-    pub fn decode(&self, latents: &Array, stream: &Stream) -> Result<Array> {
+    fn normalized_latents(&self, latents: &Array, stream: &Stream) -> Result<Array> {
         if latents.shape().len() != 4 || latents.shape()[0] != 1 || latents.shape()[1] != 24 {
             return Err(Error::new(
                 "MiniMax H3 Image VAE",
@@ -192,7 +198,20 @@ impl Vae {
             stream,
         )?;
         let z = scaled.transpose_axes(&[0, 2, 3, 1], stream)?;
-        let z = self.post_quant_conv(&z, stream)?;
+        self.post_quant_conv(&z, stream)
+    }
+
+    /// Decode the whole latent grid in one pass. The released pipeline always
+    /// decodes through `decode`'s blended tiles, so this is a diagnostic only:
+    /// it shows how much of the output is tile blending versus model latents.
+    #[cfg(test)]
+    fn decode_whole(&self, latents: &Array, stream: &Stream) -> Result<Array> {
+        let z = self.normalized_latents(latents, stream)?;
+        self.decode_tiles(&z, stream)
+    }
+
+    pub fn decode(&self, latents: &Array, stream: &Stream) -> Result<Array> {
+        let z = self.normalized_latents(latents, stream)?;
         let (height, width) = (z.shape()[1] * RATIO, z.shape()[2] * RATIO);
         let (ys, _, y_overlaps) = split_tiles(height);
         let (xs, _, x_overlaps) = split_tiles(width);
@@ -690,5 +709,105 @@ mod tests {
         assert_eq!(overlaps, [64; 4]);
         assert_eq!(split_tiles(256).0, [0]);
         assert!(split_tiles(256).2.is_empty());
+    }
+
+    #[test]
+    fn blend_weights_stay_inside_the_overlap() {
+        let stream = Stream::cpu().unwrap();
+        let a = Array::from_f32_slice(&[1.0; 16], &[8, 2]).unwrap();
+        let b = Array::from_f32_slice(&[0.0; 8], &[4, 2]).unwrap();
+        let blended = blend(&a, &b, 4, 0, &stream)
+            .unwrap()
+            .to_vec_f32(&stream)
+            .unwrap();
+        let column: Vec<f32> = blended.chunks_exact(2).map(|row| row[0]).collect();
+        // A normalized crossfade ramps from "all previous" to "all next"; the
+        // overlap never overshoots past the two inputs.
+        assert_eq!(column, vec![1.0, 0.75, 0.5, 0.25]);
+        assert!(column.iter().all(|weight| (0.0..=1.0).contains(weight)));
+    }
+
+    fn load_vae_fixture() -> (Vae, Array, std::path::PathBuf) {
+        let bundle = std::path::PathBuf::from(
+            std::env::var("DANQING_TEST_H3_BUNDLE").expect("DANQING_TEST_H3_BUNDLE"),
+        );
+        let source = std::path::PathBuf::from(
+            std::env::var("DANQING_TEST_H3_PNG").expect("DANQING_TEST_H3_PNG"),
+        );
+        let out_dir = std::path::PathBuf::from(
+            std::env::var("DANQING_TEST_H3_OUT_DIR").unwrap_or_else(|_| "out".into()),
+        );
+        let png = std::fs::read(&source).unwrap();
+        let (rgb, width, height) =
+            crate::common::png::decode_rgb(&png).expect("source PNG must be 8-bit RGB stored");
+        let stream = Stream::cpu().unwrap();
+        // ImageNet-normalized `[1, 3, H, W]`, the tensor `encode_moments` takes.
+        let mut pixels = vec![0.0f32; 3 * (width as usize) * (height as usize)];
+        for (index, chunk) in rgb.chunks_exact(3).enumerate() {
+            for channel in 0..3 {
+                let value = chunk[channel] as f32 / 255.0;
+                pixels[channel * (width as usize) * (height as usize) + index] =
+                    (value - PIXEL_MEAN[channel]) / PIXEL_STD[channel];
+            }
+        }
+        let pixels = Array::from_f32_slice(&pixels, &[1, 3, height as i32, width as i32]).unwrap();
+        let vae = Vae::load(
+            &bundle.join("vae/diffusion_pytorch_model.safetensors"),
+            &bundle.join("vae/config.json"),
+        )
+        .unwrap();
+        let moments = vae.encode_moments(&pixels, &stream).unwrap();
+        let mean = moments
+            .slice(
+                &[0, 0, 0, 0],
+                &[1, 24, moments.shape()[2], moments.shape()[3]],
+                &[1, 1, 1, 1],
+                &stream,
+            )
+            .unwrap();
+        (vae, mean.astype(Dtype::Float32, &stream).unwrap(), out_dir)
+    }
+
+    /// Encode a real PNG through the real VAE and decode it back. A recognizable
+    /// round trip is the only cheap check that the encoder, the tiled stitch and
+    /// the decoder agree; otherwise a broken VAE is indistinguishable from a
+    /// broken DiT.
+    #[test]
+    #[ignore]
+    fn real_vae_round_trip_keeps_the_image() {
+        let (vae, latents, out_dir) = load_vae_fixture();
+        let output = std::path::PathBuf::from(
+            std::env::var("DANQING_TEST_H3_ROUND_TRIP")
+                .unwrap_or_else(|_| "out/h3-vae-round-trip.png".into()),
+        );
+        let stream = Stream::cpu().unwrap();
+        let pixels = vae.decode(&latents, &stream).unwrap();
+        let (rgb, width, height) = to_rgb(&pixels, &stream).unwrap();
+        std::fs::create_dir_all(&out_dir).unwrap();
+        std::fs::write(&output, crate::common::png::encode_rgb(width, height, &rgb)).unwrap();
+    }
+
+    /// Decode the same latents through the released tiled path and through one
+    /// global pass, to show how much of the result is tile blending.
+    #[test]
+    #[ignore]
+    fn real_vae_decode_paths_write_both_results() {
+        let stream = Stream::cpu().unwrap();
+        let (vae, latents, out_dir) = load_vae_fixture();
+        std::fs::create_dir_all(&out_dir).unwrap();
+        for (path, whole) in [("tiled", false), ("whole", true)] {
+            let pixels = if whole {
+                vae.decode_whole(&latents, &stream)
+            } else {
+                vae.decode(&latents, &stream)
+            }
+            .unwrap();
+            let (rgb, width, height) = to_rgb(&pixels, &stream).unwrap();
+            std::fs::write(
+                out_dir.join(format!("h3-vae-{path}.png")),
+                crate::common::png::encode_rgb(width, height, &rgb),
+            )
+            .unwrap();
+        }
     }
 }

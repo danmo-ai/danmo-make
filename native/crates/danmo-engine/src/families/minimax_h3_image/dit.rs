@@ -174,7 +174,7 @@ impl Dit {
                 "invalid PDD step or target row range",
             ));
         }
-        let projected = self.linear(&self.core, "", "proj_in", image_rows, stream)?;
+        let projected = self.linear(&self.core, "", "proj_in", &image_rows, stream)?;
         let mut hidden = Array::concatenate_axis(&[text.clone(), projected], 0, stream)?;
         let combos: BTreeSet<(usize, usize)> =
             runs.iter().map(|run| (run.timestep, run.tag)).collect();
