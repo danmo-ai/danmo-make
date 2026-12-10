@@ -56,11 +56,11 @@ cd danmo-make-linux-mlx-cuda-x86_64-*
 
 Windows 没有 Metal，桌面版的 MLX 走 CUDA。请先按下面的步骤装好依赖（同样不打包，策略与 Linux 一致），再运行安装程序：
 
-1. 安装 [NVIDIA 驱动、CUDA 12.x、cuDNN 9 与 VC++ 运行库](#windows--安装-nvidia-cuda)。
+1. 安装 [NVIDIA 驱动、CUDA 12.x 与 cuDNN 9](#windows--安装-nvidia-cuda)。MSVC 运行库已随安装包提供，无需单独安装 VC++。
 2. 从 [GitHub Releases](https://github.com/danmo-ai/danmo-make/releases/latest) 下载 `Danmo.Make_<version>_x64-setup.exe` 并运行。
 3. 启动 **Danmo Make**，进入「模型」安装模型，然后开始创作。
 
-安装包内只有应用、WebView2 和 MLX 运行时（`mlxc.dll` / `mlx.dll` / `libopenblas.dll`）。`danqing-api` 通过 `CUDA_PATH` / `CUDNN_PATH` 或默认的 `C:\Program Files\NVIDIA\...` 定位 CUDA，缺失时会指出具体文件名并退出，**不会**降级到 CPU。
+安装包内包含应用、WebView2、MSVC 运行库和 MLX 运行时（`mlxc.dll` / `mlx.dll` / `libopenblas.dll`）。`danqing-api` 通过 `CUDA_PATH` / `CUDNN_PATH` 或默认的 `C:\Program Files\NVIDIA\...` 定位 CUDA，缺失时会指出具体文件名并退出，**不会**降级到 CPU。
 
 ### 从源码运行
 
@@ -117,7 +117,7 @@ Linux / Windows 下将 `mlx-metal` 替换为 `mlx-cuda`。每个 CLI 都支持 `
 |---|---|---|---|
 | macOS / Apple Silicon（arm64） | Metal | `libmlx.dylib`、`libmlxc.dylib` | 无 |
 | Linux x86_64 | CUDA | `libmlx.so`、`libmlxc.so`、Web 界面 | NVIDIA 驱动、CUDA 12.x、cuDNN 9 |
-| Windows x86_64 | CUDA | `mlxc.dll`、`mlx.dll`、`libopenblas.dll`、WebView2、Web 界面 | NVIDIA 驱动、CUDA 12.x、cuDNN 9、VC++ 2015–2022 运行库 |
+| Windows x86_64 | CUDA | `mlxc.dll`、`mlx.dll`、`libopenblas.dll`、MSVC 运行库、WebView2、Web 界面 | NVIDIA 驱动、CUDA 12.x、cuDNN 9 |
 
 在 MLX 解析任何 CUDA 符号之前，`danqing-api` 会先定位 CUDA 与 cuDNN 目录；缺失时明确指出缺哪个文件并给出安装说明。这里没有 CPU 兜底，也没有「先试试看」的路径。
 
@@ -131,9 +131,9 @@ Linux / Windows 下将 `mlx-metal` 替换为 `mlx-cuda`。每个 CLI 都支持 `
 | 安装包 | 编译架构 | 覆盖显卡 |
 |---|---|---|
 | Linux / Linux 服务端 | `sm_75`、`80`、`86`、`89`、`90` | T4、A100、A10/A40、L4/L40、H100 |
-| Windows | `sm_86`、`89`、`120` | RTX 30 系、A10/A40、RTX 40 系、L4/L40、RTX 50 系 |
+| Windows | `sm_80`、`86`、`89`、`90`、`120` | A100、RTX 30 系、A10/A40、RTX 40 系、L4/L40、H100/H200、RTX 50 系 |
 
-列表之外的显卡会直接报 CUDA *no kernel image*，而不是降速运行。需要支持新架构时用 `MLX_CUDA_ARCHITECTURES` 重新编译，例如给 Windows 加上 A100（`80`）或 H100（`90`）。
+列表之外的显卡会直接报 CUDA *no kernel image*，而不是降速运行。需要支持新架构时用 `MLX_CUDA_ARCHITECTURES` 重新编译。
 
 ### Linux — 安装 NVIDIA CUDA
 
@@ -155,8 +155,9 @@ sudo dpkg -i cudnn-local-repo-*.deb && sudo apt update && sudo apt install libcu
 1. **驱动** — [nvidia.com/download](https://www.nvidia.com/Download/index.aspx)。
 2. **CUDA Toolkit 12.9** — [developer.nvidia.com/cuda-downloads](https://developer.nvidia.com/cuda-downloads)。默认安装路径 `C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.9` 会被自动发现。
 3. **cuDNN 9（CUDA 12）** — [developer.nvidia.com/cudnn](https://developer.nvidia.com/cudnn)。用安装器安装，或解压压缩包后把 `CUDNN_PATH` 指向其根目录（需含 `include\cudnn.h` 与 `lib\x64\cudnn.lib`）。
-4. **Visual C++ 2015–2022 可再发行组件（x64）** — [aka.ms/vs/17/release/vc_redist.x64.exe](https://aka.ms/vs/17/release/vc_redist.x64.exe)。原生二进制动态链接 MSVC 运行时。
-5. **WebView2** — Windows 11 和较新的 Windows 10 已内置；否则 NSIS 安装程序会自动引导安装，需要联网一次。
+4. **WebView2** — Windows 11 和较新的 Windows 10 已内置；否则 NSIS 安装程序会自动引导安装，需要联网一次。
+
+**Visual C++ 2015–2022 运行库已随安装包提供**，无需单独安装。安装程序按当前用户安装、不做提权，因此不会运行 `vc_redist.x64.exe`，而是把 MSVC CRT DLL（`vcruntime140.dll`、`msvcp140.dll` 等）放在 `danqing-api.exe` 旁边，桌面外壳则静态链接 CRT。不会向系统注册任何东西，也不会弹出管理员授权。
 
 如果工具包或 cuDNN 装在别处，启动前设置根目录：
 

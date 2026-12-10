@@ -52,7 +52,14 @@ Linux 的 AppImage / `.deb` / server `.tar.gz` **不打包 CUDA 与 cuDNN**：�
 
 ### Windows 运行时依赖（CUDA 不自带）
 
-Windows 包同样 **不打包 CUDA 与 cuDNN**，只带 sidecar、MLX 运行时（`mlxc.dll` / `mlx.dll` / `libopenblas.dll`）、WebView2 和 Web 界面。宿主机需要 **NVIDIA 驱动 + CUDA 12.x + cuDNN 9 + VC++ 2015–2022 运行库**；安装步骤见仓库根 [README_zh.md → 运行环境依赖](../README_zh.md#运行环境依赖)。
+Windows 包同样 **不打包 CUDA 与 cuDNN**，只带 sidecar、MLX 运行时（`mlxc.dll` / `mlx.dll` / `libopenblas.dll`）、MSVC 运行库、WebView2 和 Web 界面。宿主机需要 **NVIDIA 驱动 + CUDA 12.x + cuDNN 9**；VC++ 运行库不用另装（见下），安装步骤见仓库根 [README_zh.md → 运行环境依赖](../README_zh.md#运行环境依赖)。
+
+**MSVC 运行库的打包方式**：NSIS 安装程序按当前用户安装、不弹 UAC，因此无法运行 `vc_redist.x64.exe`。改为
+
+- `scripts/stage_windows_vc_runtime.sh` 从 `VCToolsRedistDir` / `VCToolsInstallDir` / `Program Files` 找到 `Microsoft.VC14x.CRT`，把 `vcruntime140.dll`、`msvcp140.dll` 等复制到 sidecar 目录，随 `danqing-api` 资源一起进包，加载时从进程自己的目录命中——覆盖 `danqing-api.exe`、`mlx.dll`、`mlxc.dll`；
+- 桌面壳 `danqing-desktop.exe` 通过 `desktop/.cargo/config.toml` 的 `+crt-static` 静态链接 CRT，自身不再依赖任何 CRT DLL。
+
+这样在从未装过 VC++ 的干净机器上也不会出现 `0xC0000135`（`STATUS_DLL_NOT_FOUND`）。
 
 `danqing-api` 启动前会把发现的 CUDA / cuDNN 目录（`CUDA_PATH`、`CUDNN_PATH` 或 `C:\Program Files\NVIDIA\...`）插到进程 `PATH` 最前面；一个都找不到时直接退出并给出安装说明。缺导入 DLL 时 sidecar 以 `0xC0000135` 退出，桌面壳会把它转成同样的提示。
 

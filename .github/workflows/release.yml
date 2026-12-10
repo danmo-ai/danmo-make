@@ -330,9 +330,10 @@ jobs:
       run:
         shell: bash
     env:
-      # Ada + Blackwell + Ampere. Every extra arch grows the nvcc compile time
-      # substantially; these cover the RTX 30/40/50 generations.
-      MLX_CUDA_ARCHITECTURES: "86;89;120"
+      # Ampere datacenter + Ada + Hopper + Blackwell. Every extra arch grows the
+      # nvcc compile time substantially; these cover A100, the RTX 30/40/50
+      # generations and H100/H200.
+      MLX_CUDA_ARCHITECTURES: "80;86;89;90;120"
       # bindgen loads libclang from the runner's LLVM install.
       LIBCLANG_PATH: C:\Program Files\LLVM\bin
     steps:

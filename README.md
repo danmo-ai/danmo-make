@@ -56,11 +56,11 @@ Open **http://127.0.0.1:7800**. The package contains the native `danqing-api` se
 
 Windows has no Metal, so the desktop package runs MLX on CUDA. Install the prerequisites below first (they are **not** bundled, same policy as Linux), then run the installer:
 
-1. Install the [NVIDIA driver, CUDA 12.x toolkit, cuDNN 9 and the VC++ runtime](#windows--nvidia-cuda-install).
+1. Install the [NVIDIA driver, CUDA 12.x toolkit and cuDNN 9](#windows--nvidia-cuda-install). The MSVC runtime is bundled, so no separate VC++ install is needed.
 2. Download `Danmo.Make_<version>_x64-setup.exe` from [GitHub Releases](https://github.com/danmo-ai/danmo-make/releases/latest) and run it.
 3. Launch **Danmo Make**, open **Models**, install a model, and start creating.
 
-The installer ships the app, WebView2 and the MLX runtime (`mlxc.dll` / `mlx.dll` / `libopenblas.dll`). `danqing-api` locates CUDA through `CUDA_PATH` / `CUDNN_PATH` or the default `C:\Program Files\NVIDIA\...` locations and exits with the missing file named when something is absent — it never falls back to CPU.
+The installer ships the app, WebView2, the MSVC runtime and the MLX runtime (`mlxc.dll` / `mlx.dll` / `libopenblas.dll`). `danqing-api` locates CUDA through `CUDA_PATH` / `CUDNN_PATH` or the default `C:\Program Files\NVIDIA\...` locations and exits with the missing file named when something is absent — it never falls back to CPU.
 
 ### Run from source
 
@@ -117,7 +117,7 @@ Danmo Make does not install a Python stack at run time, but it does not ship the
 |---|---|---|---|
 | macOS on Apple Silicon (arm64) | Metal | `libmlx.dylib`, `libmlxc.dylib` | Nothing |
 | Linux x86_64 | CUDA | `libmlx.so`, `libmlxc.so`, web UI | NVIDIA driver, CUDA 12.x, cuDNN 9 |
-| Windows x86_64 | CUDA | `mlxc.dll`, `mlx.dll`, `libopenblas.dll`, WebView2, web UI | NVIDIA driver, CUDA 12.x, cuDNN 9, VC++ 2015–2022 runtime |
+| Windows x86_64 | CUDA | `mlxc.dll`, `mlx.dll`, `libopenblas.dll`, MSVC runtime, WebView2, web UI | NVIDIA driver, CUDA 12.x, cuDNN 9 |
 
 `danqing-api` resolves the CUDA and cuDNN directories before MLX loads any symbol, and exits with install instructions naming the missing file when something is absent. There is no CPU fallback and no "try anyway" path.
 
@@ -131,9 +131,9 @@ Danmo Make does not install a Python stack at run time, but it does not ship the
 | Package | Compiled for | Covers |
 |---|---|---|
 | Linux / Linux server | `sm_75`, `80`, `86`, `89`, `90` | T4, A100, A10/A40, L4/L40, H100 |
-| Windows | `sm_86`, `89`, `120` | RTX 30-series, A10/A40, RTX 40-series, L4/L40, RTX 50-series |
+| Windows | `sm_80`, `86`, `89`, `90`, `120` | A100, RTX 30-series, A10/A40, RTX 40-series, L4/L40, H100/H200, RTX 50-series |
 
-A card outside the list fails with a CUDA *no kernel image* error rather than running slowly. Rebuild with `MLX_CUDA_ARCHITECTURES` to add an architecture — for example A100 (`80`) or H100 (`90`) on Windows.
+A card outside the list fails with a CUDA *no kernel image* error rather than running slowly. Rebuild with `MLX_CUDA_ARCHITECTURES` to add an architecture.
 
 ### Linux — NVIDIA CUDA install
 
@@ -155,8 +155,9 @@ sudo dpkg -i cudnn-local-repo-*.deb && sudo apt update && sudo apt install libcu
 1. **Driver** — [nvidia.com/download](https://www.nvidia.com/Download/index.aspx).
 2. **CUDA Toolkit 12.9** — [developer.nvidia.com/cuda-downloads](https://developer.nvidia.com/cuda-downloads). The default `C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.9` is found automatically.
 3. **cuDNN 9 for CUDA 12** — [developer.nvidia.com/cudnn](https://developer.nvidia.com/cudnn). Use the installer, or unzip the archive and point `CUDNN_PATH` at its root (`include\cudnn.h` + `lib\x64\cudnn.lib`).
-4. **Visual C++ 2015–2022 Redistributable (x64)** — [aka.ms/vs/17/release/vc_redist.x64.exe](https://aka.ms/vs/17/release/vc_redist.x64.exe). The native binaries link the MSVC CRT dynamically.
-5. **WebView2** — built into Windows 11 and current Windows 10; the NSIS installer bootstraps it otherwise, which needs internet once.
+4. **WebView2** — built into Windows 11 and current Windows 10; the NSIS installer bootstraps it otherwise, which needs internet once.
+
+The **Visual C++ 2015–2022 runtime is bundled** and needs no separate install. The installer is per-user and does not elevate, so it ships the MSVC CRT DLLs (`vcruntime140.dll`, `msvcp140.dll`, …) next to `danqing-api.exe` instead of running `vc_redist.x64.exe`, and the desktop shell links the static CRT. Nothing is registered machine-wide and no admin prompt appears.
 
 If the toolkit or cuDNN is somewhere else, set the roots before launching:
 

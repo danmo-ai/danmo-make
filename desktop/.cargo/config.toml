@@ -1,0 +1,17 @@
+# Windows CRT strategy for the desktop shell.
+#
+# The NSIS installer runs per-user without elevation (Tauri's default), so it
+# cannot launch the Visual C++ redistributable installer, and a machine that
+# never had VC++ installed fails to start `danqing-desktop.exe` before any code
+# runs (0xC0000135, STATUS_DLL_NOT_FOUND — no in-process message is possible).
+#
+# Link the shell against the static CRT so it has no CRT DLL dependency at all.
+# This only covers the shell: the sidecar and MLX DLLs must keep the dynamic
+# CRT (MLX is a C++ shared library), and `scripts/stage_windows_vc_runtime.sh`
+# ships that file set next to danqing-api.exe, where the loader looks first for
+# its own process.
+#
+# Everything in this crate is pure Rust (tauri, serde, ureq), so nothing needs
+# to share a CRT heap with a dynamically linked component.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

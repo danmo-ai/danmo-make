@@ -57,10 +57,11 @@ case "$LINK_EXE" in
 esac
 echo "==> MSVC linker: $LINK_EXE"
 
-# Match the architectures the release workflow ships (86: RTX 30-series / A10,
-# 89: RTX 40-series / L4, 120: RTX 50-series). The crate default is the Linux
-# list, which would leave RTX 50-series cards without a kernel image.
-export MLX_CUDA_ARCHITECTURES="${MLX_CUDA_ARCHITECTURES:-86;89;120}"
+# Match the architectures the release workflow ships (80: A100, 86: RTX
+# 30-series / A10 / A40, 89: RTX 40-series / L4 / L40, 90: H100 / H200, 120:
+# RTX 50-series). The crate default is the Linux list, which would leave Ampere
+# datacenter, Hopper and RTX 50-series cards without a kernel image.
+export MLX_CUDA_ARCHITECTURES="${MLX_CUDA_ARCHITECTURES:-80;86;89;90;120}"
 echo "==> MLX CUDA architectures: $MLX_CUDA_ARCHITECTURES"
 
 dq_ensure_out_layout
@@ -74,6 +75,12 @@ echo "==> Frontend -> $DQ_FRONTEND_DIST"
 
 echo "==> MLX sidecar (CUDA)"
 bash "$SCRIPT_DIR/build_mlx_sidecar.sh"
+
+# The redistributable is installed per-user without elevation, so it cannot run
+# vc_redist.x64.exe. Ship the MSVC CRT next to danqing-api.exe instead: that is
+# the directory the loader searches first for the sidecar process, which covers
+# danqing-api.exe, mlx.dll, mlxc.dll and libopenblas.dll.
+bash "$SCRIPT_DIR/stage_windows_vc_runtime.sh" "$DQ_SIDECAR_DIR"
 
 if [[ -n "${DANQING_DESKTOP_VERSION:-}" ]]; then
   bash "$SCRIPT_DIR/set_desktop_version.sh" "$DANQING_DESKTOP_VERSION"
